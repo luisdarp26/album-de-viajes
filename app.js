@@ -22,10 +22,10 @@ const mem={};
 const fileOf=src=>{try{const p=decodeURIComponent(new URL(src).pathname).split('/');const i=p.indexOf('thumb');return i>=0?p[i+3]:p[p.length-1]}catch(e){return''}};
 const sized=(s,w)=>{if(!s?.thumbnail)return s?.originalimage?.source||'';const t=s.thumbnail.source,ow=s.originalimage?.width||0;if(ow&&ow<=w)return s.originalimage.source;return t.replace(/\/(\d+)px-/,'/'+w+'px-')};
 async function wiki(title){
-  if(!title)return null;const key='wk2:'+title;if(mem[key])return mem[key];
+  if(!title)return null;const key='wk3:'+title;if(mem[key])return mem[key];
   const c=ls.get(key,null);if(c&&Date.now()-c.t<7*864e5)return mem[key]=c.v;
   mem[key]=(async()=>{try{const s=await fetch(WK+'/api/rest_v1/page/summary/'+encodeURIComponent(title.replace(/ /g,'_'))).then(r=>r.ok?r.json():null);if(!s||s.type==='disambiguation')return null;
-    const v={title:s.title,extract:s.extract||'',thumb:sized(s,640),big:sized(s,1600),file:s.originalimage?fileOf(s.originalimage.source):'',url:s.content_urls?.desktop?.page||'',qid:s.wikibase_item||''};ls.set(key,{t:Date.now(),v});return v}catch(e){return null}})();
+    const v={title:s.title,extract:s.extract||'',thumb:sized(s,500),big:sized(s,1280),file:s.originalimage?fileOf(s.originalimage.source):'',url:s.content_urls?.desktop?.page||'',qid:s.wikibase_item||''};ls.set(key,{t:Date.now(),v});return v}catch(e){return null}})();
   return mem[key];
 }
 async function wikiSearch(q){try{const j=await fetch(WK+'/w/api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch='+encodeURIComponent(q)).then(r=>r.json());return j.query.search.map(s=>({title:s.title,snippet:s.snippet.replace(/<[^>]+>/g,'')}))}catch(e){return[]}}
