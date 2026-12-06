@@ -8,6 +8,53 @@ const MOTIFS={sol:'Sol',montanas:'Montañas',estrella:'Estrella',volcan:'Volcán
 const PALETTES=[['#6cace4','#ffffff','#f6b40e'],['#d52b1e','#007934','#f9e300'],['#0039a6','#d52b1e','#ffffff'],['#009e49','#fcd116','#ce1126'],['#003893','#ce1126','#fcd116'],['#e05206','#0db02b','#ffffff'],['#000000','#dd0000','#ffce00']];
 const T=window.PLANTILLAS;
 const parse=txt=>txt.trim().split('\n').map(l=>{const[n,a,b,c,m]=l.split('|');return{nombre:n,c1:'#'+a,c2:'#'+(b||'ffffff'),c3:'#'+(c||'ffffff'),motivo:m||'sol'}});
+const K=window.CATALOGO;
+const REG={};// país -> {cont, c1,c2,c3,motivo}
+for(const [cont,src] of Object.entries(K.continentes))parse(T.continentes[src]).forEach(p=>REG[p.nombre]={...p,cont});
+const CAPS=Object.fromEntries(K.capitales.split(';').map(x=>x.split(':')));
+const curated=pais=>{const t=K.ciudades[pais];if(!t)return[];return t.trim().split('\n').map(l=>{const[n,w,tema,tr,ae,d]=l.split('|');return{nombre:n,wiki:w||n,tema:tema||'',transporte:tr?tr.split(';').map(s=>s.trim()).filter(Boolean):[],aeropuertos:ae?ae.split(';').map(s=>s.trim()).filter(Boolean):[],dato:d||''}})};
+const cityInfo=(pais,nombre,w)=>curated(pais).find(c=>c.nombre===nombre||(w&&c.wiki===w));
+const suggestions=pais=>{const c=curated(pais);if(c.length)return c;const cap=CAPS[pais];return cap?[{nombre:cap.replace(/ \(.*\)$/,''),wiki:cap,tema:'',transporte:[],aeropuertos:[],dato:''}]:[]};
+
+/* ---------- Wikipedia / Wikidata ---------- */
+const WK='https://es.wikipedia.org';
+const mem={};
+const fileOf=src=>{try{const p=decodeURIComponent(new URL(src).pathname).split('/');const i=p.indexOf('thumb');return i>=0?p[i+3]:p[p.length-1]}catch(e){return''}};
+const sized=(s,w)=>{if(!s?.thumbnail)return s?.originalimage?.source||'';const t=s.thumbnail.source,ow=s.originalimage?.width||0;if(ow&&ow<=w)return s.originalimage.source;return t.replace(/\/(\d+)px-/,'/'+w+'px-')};
+async function wiki(title){
+  if(!title)return null;const key='wk2:'+title;if(mem[key])return mem[key];
+  const c=ls.get(key,null);if(c&&Date.now()-c.t<7*864e5)return mem[key]=c.v;
+  mem[key]=(async()=>{try{const s=await fetch(WK+'/api/rest_v1/page/summary/'+encodeURIComponent(title.replace(/ /g,'_'))).then(r=>r.ok?r.json():null);if(!s||s.type==='disambiguation')return null;
+    const v={title:s.title,extract:s.extract||'',thumb:sized(s,640),big:sized(s,1600),file:s.originalimage?fileOf(s.originalimage.source):'',url:s.content_urls?.desktop?.page||'',qid:s.wikibase_item||''};ls.set(key,{t:Date.now(),v});return v}catch(e){return null}})();
+  return mem[key];
+}
+async function wikiSearch(q){try{const j=await fetch(WK+'/w/api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch='+encodeURIComponent(q)).then(r=>r.json());return j.query.search.map(s=>({title:s.title,snippet:s.snippet.replace(/<[^>]+>/g,'')}))}catch(e){return[]}}
+async function wikidata(qid){
+  if(!/^Q\d+$/.test(qid||''))return null;const key='wd2:'+qid;const c=ls.get(key,null);if(c&&Date.now()-c.t<14*864e5)return c.v;
+  const q=`SELECT DISTINCT ?k ?xLabel ?iata ?v WHERE {
+ { ?x wdt:P931 wd:${qid}; wdt:P31/wdt:P279* wd:Q1248784. FILTER NOT EXISTS{?x wdt:P576 ?d} OPTIONAL{?x wdt:P238 ?iata} BIND("air" AS ?k) }
+ UNION { VALUES ?c {wd:Q5503 wd:Q2878855 wd:Q12162186 wd:Q1576693 wd:Q1268865 wd:Q1412403 wd:Q18199879} ?x wdt:P31 ?c; (wdt:P131|wdt:P276) wd:${qid}. FILTER NOT EXISTS{?x wdt:P576 ?d} BIND("tr" AS ?k) }
+ UNION { wd:${qid} wdt:P571 ?v. BIND("fund" AS ?k) } UNION { wd:${qid} wdt:P2044 ?v. BIND("alt" AS ?k) } UNION { wd:${qid} wdt:P1082 ?v. BIND("pob" AS ?k) }
+ SERVICE wikibase:label { bd:serviceParam wikibase:language "es,en". } } LIMIT 40`;
+  try{const j=await fetch('https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(q),{headers:{Accept:'application/sparql-results+json'}}).then(r=>r.json());
+    const v={air:[],tr:[],fund:null,alt:null,pob:null};
+    for(const b of j.results.bindings){const k=b.k.value,l=b.xLabel?.value||'';
+      if(k==='air'&&!/^Q\d+$/.test(l))v.air.push(l+(b.iata?` (${b.iata.value})`:''));
+      else if(k==='tr'&&!/^Q\d+$/.test(l))v.tr.push(l);
+      else if(k==='fund'&&!v.fund)v.fund=b.v.value;else if(k==='alt'&&v.alt==null)v.alt=Number(b.v.value);else if(k==='pob')v.pob=Math.max(v.pob||0,Number(b.v.value))}
+    v.air=[...new Set(v.air)];v.tr=[...new Set(v.tr)];ls.set(key,{t:Date.now(),v});return v}catch(e){return null}
+}
+const autoDato=d=>{if(!d)return'';const y=d.fund?parseInt(String(d.fund).replace(/^\+/,'').slice(0,5)):NaN;
+  if(d.alt>=2000)return`Está a unos ${Math.round(d.alt).toLocaleString('es-CO')} m sobre el nivel del mar.`;
+  if(y&&y<1700)return`Fue fundada hace más de ${Math.floor((new Date().getFullYear()-y)/100)*100} años, en ${y}.`;
+  if(d.pob>1e6)return`Tiene más de ${Math.floor(d.pob/1e6).toLocaleString('es-CO')} millones de habitantes.`;
+  if(y)return`Su fundación data de ${y}.`;if(d.pob)return`Tiene unos ${Math.round(d.pob).toLocaleString('es-CO')} habitantes.`;return''};
+const ambCache={};
+function ambient(url){if(!url)return Promise.resolve(null);if(ambCache[url])return ambCache[url];const k='amb:'+url;const c=ls.get(k,null);if(c)return Promise.resolve(c);
+  return ambCache[url]=new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{try{const cv=document.createElement('canvas');cv.width=cv.height=24;const x=cv.getContext('2d');x.drawImage(im,0,0,24,24);const d=x.getImageData(0,0,24,24).data;let r=0,g=0,b=0,n=0;for(let i=0;i<d.length;i+=4){const s=Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2]);const w=1+s/32;r+=d[i]*w;g+=d[i+1]*w;b+=d[i+2]*w;n+=w}
+    const f=v=>Math.round(v/n*.55).toString(16).padStart(2,'0'),lt=v=>Math.min(255,Math.round(v/n*1.25+40)).toString(16).padStart(2,'0');const out={c1:'#'+f(r)+f(g)+f(b),c3:'#'+lt(r)+lt(g)+lt(b)};ls.set(k,out);res(out)}catch(e){res(null)}};im.onerror=()=>res(null);im.src=url})}
+const credit=w=>w?.file?`<a class="credit" href="https://commons.wikimedia.org/wiki/File:${encodeURIComponent(w.file)}" target="_blank" rel="noopener">Foto: Wikimedia Commons · ${esc(w.title)}</a>`:'';
+const photoTheme=async(url,fallback)=>{const a=await ambient(url);theme(a?{c1:a.c1,c2:a.c1,c3:a.c3}:fallback)};
 const app=document.getElementById('app'),dlg=document.getElementById('dlg'),dlgForm=document.getElementById('dlgForm'),viewer=document.getElementById('viewer');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -68,17 +115,6 @@ async function saveAlbum(a){
 async function removePhotos(list){const paths=list.flatMap(s=>(s.fotos||[]).map(f=>f.path)).filter(Boolean);for(let i=0;i<paths.length;i+=100)await sb.storage.from('fotos').remove(paths.slice(i,i+100))}
 async function deleteSec(s){secs=secs.filter(x=>x.id!==s.id);const{error}=await sb.from('sections').delete().eq('id',s.id);if(error)return showErr('No se pudo borrar.');removePhotos([s])}
 async function deleteAlbum(a){const list=secs.filter(s=>s.album_id===a.id);albums=albums.filter(x=>x.id!==a.id);secs=secs.filter(s=>s.album_id!==a.id);const{error}=await sb.from('albums').delete().eq('id',a.id);if(error)return showErr('No se pudo borrar el álbum.');removePhotos(list)}
-async function createAlbum(info,items){
-  const{data,error}=await sb.from('albums').insert({nombre:info.nombre,sub:info.sub||'',tipo:info.tipo,c1:info.c1,c2:info.c2,c3:info.c3,motivo:info.motivo,orden:Math.max(0,...albums.map(a=>a.orden||0))+1}).select().single();
-  if(error){showErr('No se pudo crear el álbum.');return}
-  albums.push(data);
-  if(items.length){const r=await sb.from('sections').insert(items.map((it,i)=>({album_id:data.id,nombre:it.nombre,sub:it.sub||'',c1:it.c1,c2:it.c2,c3:it.c3,motivo:it.motivo,orden:i+1}))).select();if(r.error)showErr('El álbum se creó, pero faltaron algunas páginas.');else secs.push(...r.data)}
-  location.hash='a-'+data.id;render();
-}
-async function addSec(albumId,t){
-  const{data,error}=await sb.from('sections').insert({album_id:albumId,nombre:t.nombre,sub:t.sub,c1:t.c1,c2:t.c2,c3:t.c3,motivo:t.motivo,orden:Math.max(0,...secs.filter(s=>s.album_id===albumId).map(s=>s.orden||0))+1}).select().single();
-  if(error)return showErr('No se pudo agregar.');secs.push(data);location.hash='p-'+data.id;
-}
 async function sign(paths){
   const need=[...new Set(paths)].filter(p=>p&&!urls[p]);if(!need.length)return false;
   const{data}=await sb.storage.from('fotos').createSignedUrls(need,3600*6);let got=false;
@@ -134,29 +170,140 @@ function viewRecover(){
   app.innerHTML=`<section class="band"><div class="wrap" style="max-width:460px"><h2>Nueva contraseña</h2><form id="fR" class="box"><label>Contraseña nueva<input name="pass" type="password" minlength="6" required autocomplete="new-password"></label><button class="pri" type="submit">Guardar</button></form></div></section>`;
   document.getElementById('fR').onsubmit=async e=>{e.preventDefault();const{error}=await sb.auth.updateUser({password:new FormData(e.target).get('pass')});if(error)return showErr('No se pudo cambiar la contraseña.');recovering=false;render()};
 }
+async function createCountries(list){
+  let last=null;
+  for(const p of list){
+    const ex=albums.find(a=>a.pais===p);if(ex){last=ex;continue}
+    const r=REG[p]||{c1:'#3b2418',c2:'#8a5a3b',c3:'#e0b24a',motivo:'sol',cont:''};
+    const{data,error}=await sb.from('albums').insert({nombre:p,pais:p,continente:r.cont,sub:r.cont,tipo:'pais',c1:r.c1,c2:r.c2,c3:r.c3,motivo:r.motivo,orden:Math.max(0,...albums.map(a=>a.orden||0))+1}).select().single();
+    if(error){showErr('No se pudo crear el álbum de '+p+'.');continue}
+    albums.push(data);last=data;
+  }
+  if(last){location.hash='a-'+last.id;render()}
+}
+async function addCities(a,items){
+  let n=Math.max(0,...secs.filter(s=>s.album_id===a.id).map(s=>s.orden||0)),last=null;
+  const rows=[];
+  for(const it of items){const w=await wiki(it.tema||it.wiki)||await wiki(it.wiki);
+    rows.push({album_id:a.id,nombre:it.nombre.slice(0,80),sub:a.pais||a.nombre,wiki:it.wiki,orden:++n,c1:a.c1,c2:a.c2,c3:a.c3,motivo:a.motivo,foto:w?{thumb:w.thumb,big:w.big,file:w.file,title:w.title}:null})}
+  if(!rows.length)return;
+  const r=await sb.from('sections').insert(rows).select();
+  if(r.error)return showErr('No se pudieron crear los álbumes de ciudad.');
+  secs.push(...r.data);last=r.data[r.data.length-1];
+  location.hash=r.data.length===1?'p-'+last.id:'a-'+a.id;render();
+}
+const cardImg=(s)=>{const f=(s.fotos||[])[0];if(f){pending.push(f.path);return`<img src="${img(f.path)}" alt="">`}if(s.foto?.thumb&&/^https:\/\//.test(s.foto.thumb))return`<img src="${esc(s.foto.thumb)}" alt="" loading="lazy">`;return motif(s)};
 function viewShelf(){
   theme(null);document.title='Mis viajes';
   const n=(user.user_metadata?.nombre||'').split(' ')[0];
-  app.innerHTML=`<section class="band cover"><div class="wrap"><div><p class="hand" style="color:#e0b24a;margin:0 0 6px">Mi biblioteca de viajes</p><h1>${n?'Los álbumes de '+esc(n):'Mis álbumes'}</h1><p>Un álbum por continente, por país o como quieras. Dentro de cada uno, una página por país o departamento.</p><div class="stamp"><span>${albums.length} ${albums.length===1?'álbum':'álbumes'}</span><span>${secs.length} páginas</span><span>${secs.reduce((a,s)=>a+(s.fotos||[]).length,0)} fotos</span></div></div><div class="spin">${motif({c1:'#5a3826',c2:'#8a5a3b',c3:'#e0b24a',motivo:'montanas',nombre:'Viajes'})}</div></div></section>
-  <section class="band"><div class="wrap">${albums.length?'':'<p class="note" style="margin-top:0">Empieza creando tu primer álbum: elige un continente o un país.</p>'}<div class="cards">${[...albums].sort(byOrden).map((a,i)=>{const ss=secs.filter(s=>s.album_id===a.id),f=ss.flatMap(s=>s.fotos||[])[0];if(f)pending.push(f.path);return`<a class="pc" href="#a-${esc(a.id)}" style="--r:${[-1.4,1.1,-.7,1.3][i%4]}deg"><span class="tape"></span><div class="ph">${f?`<img src="${img(f.path)}" alt="">`:motif(a)}</div><div class="stripe">${stripe(a)}</div><h3>${esc(a.nombre)}</h3><div class="meta">${esc(a.sub)}${a.sub?' · ':''}${ss.length} ${a.tipo==='pais'?'regiones':'países'}</div></a>`}).join('')}<button class="pc add" id="addA" type="button"><span><b>+</b><br>Nuevo álbum</span></button></div></div></section>`;
-  document.getElementById('addA').onclick=albumDialog;
+  const groups={};for(const a of [...albums].sort(byOrden)){const g=a.tipo==='pais'?(a.continente||'Otros'):'Otros álbumes';(groups[g]=groups[g]||[]).push(a)}
+  const order=[...Object.keys(K.continentes),'Otros','Otros álbumes'].filter(g=>groups[g]);
+  app.innerHTML=`<section class="band cover"><div class="wrap"><div><p class="hand" style="color:#e0b24a;margin:0 0 6px">Mi biblioteca de viajes</p><h1>${n?'Los viajes de '+esc(n):'Mis viajes'}</h1><p>Un álbum por país y, dentro de cada uno, un álbum por ciudad con sus fotos, lugares, hospedajes y gastos.</p><div class="stamp"><span>${albums.length} ${albums.length===1?'país':'países'}</span><span>${secs.length} ciudades</span><span>${secs.reduce((a,s)=>a+(s.fotos||[]).length,0)} fotos</span></div><p style="margin-top:18px"><button class="acc" id="addA2" type="button" style="background:#e0b24a;color:#1a1a1a;border:0">Agregar países</button></p></div><div class="spin" id="coverPic">${motif({c1:'#5a3826',c2:'#8a5a3b',c3:'#e0b24a',motivo:'montanas',nombre:'Viajes'})}</div></div></section>
+  ${order.map(g=>`<section class="band" style="padding-bottom:8px"><div class="wrap"><h2>${esc(g)}</h2><div class="cards">${groups[g].map((a,i)=>{const ss=secs.filter(s=>s.album_id===a.id);return`<a class="pc" href="#a-${esc(a.id)}" style="--r:${[-1.4,1.1,-.7,1.3][i%4]}deg"><span class="tape"></span><div class="ph" data-country="${esc(a.tipo==='pais'?a.pais:'')}">${ss.find(s=>(s.fotos||[]).length)?cardImg(ss.find(s=>(s.fotos||[]).length)):motif(a)}</div><h3 style="margin-top:12px">${esc(a.nombre)}</h3><div class="meta">${ss.length} ${a.tipo==='pais'?(ss.length===1?'ciudad':'ciudades'):'páginas'}</div></a>`}).join('')}</div></div></section>`).join('')}
+  <section class="band"><div class="wrap"><div class="cards"><button class="pc add" id="addA" type="button"><span><b>+</b><br>Agregar países</span></button></div>${albums.length?'':'<p class="note">Empieza eligiendo un continente o busca un país directamente.</p>'}</div></section>`;
+  document.getElementById('addA').onclick=albumDialog;document.getElementById('addA2').onclick=albumDialog;
+  app.querySelectorAll('[data-country]').forEach(async el=>{const p=el.dataset.country;if(!p||el.querySelector('img'))return;const w=await wiki((K.temas[p]||[])[0]||p);if(w?.thumb&&el.isConnected)el.innerHTML=`<img src="${esc(w.thumb)}" alt="${esc(w.title)}" loading="lazy">`});
+  wiki('Machu Picchu').then(w=>{const el=document.getElementById('coverPic');if(w?.big&&el)el.innerHTML=`<img src="${esc(w.big)}" alt="Machu Picchu" style="width:100%;aspect-ratio:5/3;object-fit:cover;border:8px solid #fff;border-radius:6px;box-shadow:0 14px 34px rgba(0,0,0,.28);transform:rotate(1.5deg)">`});
 }
 function viewAlbum(a){
-  theme(a);document.title=a.nombre+' · Mis viajes';
-  const ss=secs.filter(s=>s.album_id===a.id).sort(byOrden),word=a.tipo==='pais'?'departamento o región':'país';
+  if(a.tipo!=='pais')return viewLegacy(a);
+  document.title=a.nombre+' · Mis viajes';theme(a);
+  const ss=secs.filter(s=>s.album_id===a.id).sort(byOrden),temas=K.temas[a.pais]||[a.pais];
   const g=ss.flatMap(s=>(s.gastos||[]).map(x=>x.monto*(x.moneda==='COP'?1:Number((s.tasas||{})[x.moneda])||0))).reduce((p,v)=>p+v,0);
-  app.innerHTML=`<section class="band hero"><div class="wrap"><div><a class="back" href="#inicio">← Mis álbumes</a><h1>${esc(a.nombre)}</h1><p class="sub">${esc(a.sub||'Mi álbum de viaje')} · ${ss.length} páginas${g?' · '+money(g,'COP')+' en gastos':''}</p><div class="actions"><button class="ghost" id="editA" type="button">Editar álbum</button></div></div><div class="spin">${motif(a)}</div></div><div class="flagbar">${stripe(a)}</div></section>
-  <section class="band"><div class="wrap"><div class="cards">${ss.map((c,i)=>{const f=(c.fotos||[])[0];if(f)pending.push(f.path);return`<a class="pc" href="#p-${esc(c.id)}" style="--r:${[-1.6,1.2,-.8,1.5,-1.2,.9][i%6]}deg"><span class="tape"></span><div class="ph">${f?`<img src="${img(f.path)}" alt="${esc(f.cap||c.nombre)}">`:motif(c)}</div><div class="stripe">${stripe(c)}</div><h3>${esc(c.nombre)}</h3><div class="meta">${esc(c.sub)}${c.sub?' · ':''}${(c.lugares||[]).length} lugares · ${(c.hospedajes||[]).length} hospedajes</div></a>`}).join('')}<button class="pc add" id="addC" type="button"><span><b>+</b><br>Agregar ${word}</span></button></div></div></section>`;
-  document.getElementById('addC').onclick=()=>secDialog(null,a);
-  document.getElementById('editA').onclick=()=>secDialog(a,null,true);
+  app.innerHTML=`<section class="photohero" id="ph"><div class="phbg" id="phbg"></div><div class="wrap phin"><a class="back" href="#inicio">← Mis viajes</a><p class="hand" style="margin:0">${esc(a.continente||'')}</p><h1>${esc(a.nombre)}</h1><p class="sub" id="ctyDesc">${ss.length} ${ss.length===1?'ciudad':'ciudades'}${g?' · '+money(g,'COP')+' en gastos':''}</p><div class="actions"><button class="acc" id="addC" type="button">Agregar ciudades</button><button class="ghost" id="delA" type="button">Borrar país</button></div><div class="strip" id="strip"></div><div id="cred"></div></div></section>
+  <section class="band"><div class="wrap"><p id="cdesc" class="lead"></p><h2>Mis ciudades</h2>${ss.length?'':'<p class="note">Agrega las ciudades que visitaste: cada una tendrá su propio álbum.</p>'}<div class="cards">${ss.map((c,i)=>`<a class="pc" href="#p-${esc(c.id)}" style="--r:${[-1.6,1.2,-.8,1.5,-1.2,.9][i%6]}deg"><span class="tape"></span><div class="ph">${cardImg(c)}</div><h3 style="margin-top:12px">${esc(c.nombre)}</h3><div class="meta">${(c.lugares||[]).length} lugares · ${(c.hospedajes||[]).length} hospedajes · ${(c.fotos||[]).length} fotos</div></a>`).join('')}<button class="pc add" id="addC2" type="button"><span><b>+</b><br>Agregar ciudad</span></button></div></div></section>`;
+  document.getElementById('addC').onclick=document.getElementById('addC2').onclick=()=>cityDialog(a);
+  document.getElementById('delA').onclick=()=>confirmDlg(`¿Borrar ${a.nombre} con todas sus ciudades, fotos y gastos?`,async()=>{await deleteAlbum(a);location.hash='inicio';render()});
+  (async()=>{const ws=(await Promise.all(temas.slice(0,4).map(wiki))).filter(w=>w&&w.big);if(!ws.length||!document.getElementById('phbg'))return;
+    let i=0;const show=()=>{const w=ws[i%ws.length],bg=document.getElementById('phbg');if(!bg)return clearInterval(tm);bg.style.backgroundImage=`url("${w.big.replace(/"/g,'%22')}")`;document.getElementById('cred').innerHTML=credit(w);document.querySelectorAll('#strip button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i%ws.length))};
+    document.getElementById('strip').innerHTML=ws.map((w,j)=>`<button type="button" data-i="${j}" aria-label="${esc(w.title)}"><img src="${esc(w.thumb)}" alt=""><span>${esc(w.title)}</span></button>`).join('');
+    document.querySelectorAll('#strip button').forEach(b=>b.onclick=()=>{i=+b.dataset.i;show()});
+    show();photoTheme(ws[0].thumb,a);const tm=matchMedia('(prefers-reduced-motion: reduce)').matches?0:setInterval(()=>{i++;show()},7000);
+    const d=await wiki(a.pais);const el=document.getElementById('cdesc');if(d&&el)el.textContent=d.extract.split('. ').slice(0,3).join('. ').replace(/\.?$/,'.')})();
 }
+function viewLegacy(a){
+  theme(a);document.title=a.nombre+' · Mis viajes';
+  const ss=secs.filter(s=>s.album_id===a.id).sort(byOrden);
+  app.innerHTML=`<section class="band hero"><div class="wrap"><div><a class="back" href="#inicio">← Mis viajes</a><h1>${esc(a.nombre)}</h1><p class="sub">Álbum de la versión anterior · ${ss.length} páginas. Ahora puedes crear un álbum por país con sus ciudades.</p><div class="actions"><button class="ghost" id="delA" type="button">Borrar álbum</button></div></div><div class="spin">${motif(a)}</div></div></section>
+  <section class="band"><div class="wrap"><div class="cards">${ss.map((c,i)=>`<a class="pc" href="#p-${esc(c.id)}"><div class="ph">${cardImg(c)}</div><h3 style="margin-top:12px">${esc(c.nombre)}</h3><div class="meta">${(c.lugares||[]).length} lugares</div></a>`).join('')}</div></div></section>`;
+  document.getElementById('delA').onclick=()=>confirmDlg(`¿Borrar el álbum ${a.nombre} con todas sus páginas?`,async()=>{await deleteAlbum(a);location.hash='inicio';render()});
+}
+function cityHero(c,a,small){
+  return `<section class="photohero${small?' small':''}"><div class="phbg" id="phbg"${c.foto?.big&&/^https:\/\//.test(c.foto.big)?` style="background-image:url('${esc(c.foto.big).replace(/'/g,'%27')}')"`:''}></div><div class="wrap phin"><a class="back" href="#${small?'p-'+esc(c.id):'a-'+esc(c.album_id)}">← ${small?esc(c.nombre):esc(a?.nombre||'Álbum')}</a><p class="hand" style="margin:0">${esc(a?.nombre||c.sub||'')}</p><h1>${small?'Gastos en '+esc(c.nombre):esc(c.nombre)}</h1>${small?'':`<div class="actions"><a class="btn acc" href="#g-${esc(c.id)}">Ver gastos</a><button class="ghost" id="editC" type="button">Cambiar foto o nombre</button></div>`}<div id="cred">${c.foto?credit(c.foto):''}</div></div></section>`;
+}
+async function fillInfo(c,a){
+  const box=document.getElementById('info');if(!box)return;
+  const cur=a?.pais?cityInfo(a.pais,c.nombre,c.wiki):null;
+  const w=await wiki(c.wiki||c.nombre);
+  if(!c.foto&&w?.big){const d=clone(c);d.foto={thumb:w.thumb,big:w.big,file:w.file,title:w.title};saveSec(d);return}
+  if(c.foto?.thumb)photoTheme(c.foto.thumb,c);
+  const d=(!cur||!cur.transporte.length||!cur.aeropuertos.length||!cur.dato)&&w?.qid?await wikidata(w.qid):null;
+  const tr=cur?.transporte?.length?cur.transporte:(d?.tr||[]),ae=cur?.aeropuertos?.length?cur.aeropuertos:(d?.air||[]),dato=cur?.dato||autoDato(d);
+  if(!document.getElementById('info'))return;
+  const li=l=>l.length?`<ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p class="note">Sin datos todavía.</p>';
+  box.innerHTML=`<div class="info"><div class="ic wide"><h3>Sobre ${esc(c.nombre)}</h3><p>${esc(w?.extract||'No encontramos una descripción para esta ciudad.')}</p>${w?.url?`<a class="note" href="${esc(w.url)}" target="_blank" rel="noopener">Leer más en Wikipedia</a>`:''}</div>
+   <div class="ic"><h3>Transporte público</h3>${li(tr)}</div><div class="ic"><h3>Aeropuertos</h3>${li(ae)}</div>
+   ${dato?`<div class="ic fact"><h3>Dato curioso</h3><p class="hand" style="font-size:24px;margin:0">${esc(dato)}</p></div>`:''}</div><p class="note" style="margin-top:10px">${cur?'Información de referencia; verifica horarios y rutas antes de viajar.':'Datos automáticos de Wikipedia y Wikidata; pueden estar incompletos.'}</p>`;
+}
+function albumDialog(){
+  dlgForm.onsubmit=null;dlgForm.oninput=null;
+  const conts=Object.keys(K.continentes),st={cont:conts[0],q:'',sel:new Set()};
+  const all=Object.keys(REG).sort((x,y)=>x.localeCompare(y,'es'));
+  const draw=()=>{
+    const have=new Set(albums.map(a=>a.pais).filter(Boolean));
+    const list=st.q?all.filter(p=>p.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().includes(st.q.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase())):all.filter(p=>REG[p].cont===st.cont);
+    dlgForm.innerHTML=`<h3 style="font-size:24px">Agregar países</h3>
+     <label>Buscar un país<input id="qP" value="${esc(st.q)}" placeholder="Ej. Colombia" autocomplete="off"></label>
+     ${st.q?'':`<div class="chips" role="group" aria-label="Continente">${conts.map(c=>`<button type="button" data-c="${esc(c)}" aria-pressed="${c===st.cont}">${esc(c)}</button>`).join('')}</div>`}
+     <div class="picks">${list.map(p=>`<label><input type="checkbox" value="${esc(p)}"${st.sel.has(p)||have.has(p)?' checked':''}${have.has(p)?' disabled':''}>${esc(p)}${have.has(p)?' <span class="note">(ya está)</span>':''}</label>`).join('')||'<p class="note">No encontramos ese país.</p>'}</div>
+     <p class="note" style="margin:0">${st.sel.size?`Seleccionados: ${[...st.sel].map(esc).join(', ')}`:'Marca uno o varios países.'}</p>
+     <div class="row"><button value="no" formnovalidate>Cancelar</button><button class="pri" value="ok" ${st.sel.size?'':'disabled'}>Crear ${st.sel.size>1?st.sel.size+' álbumes':'álbum'}</button></div>`;
+    const q=dlgForm.querySelector('#qP');q.oninput=()=>{st.q=q.value;draw();const n=dlgForm.querySelector('#qP');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
+    dlgForm.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{st.cont=b.dataset.c;draw()});
+    dlgForm.querySelectorAll('.picks input:not([disabled])').forEach(x=>x.onchange=()=>{x.checked?st.sel.add(x.value):st.sel.delete(x.value);draw()});
+  };
+  dlgForm.onsubmit=e=>{e.preventDefault();if(e.submitter?.value!=='ok')return dlg.close();const l=[...st.sel];dlg.close();createCountries(l)};
+  draw();dlg.onclose=null;dlg.returnValue='';dlg.showModal();
+}
+function cityDialog(a){
+  dlgForm.onsubmit=null;dlgForm.oninput=null;
+  const sug=suggestions(a.pais),have=new Set(secs.filter(s=>s.album_id===a.id).map(s=>s.nombre)),st={sel:new Map(),q:'',res:[],busy:false};
+  const draw=()=>{
+    dlgForm.innerHTML=`<h3 style="font-size:24px">Ciudades de ${esc(a.nombre)}</h3>
+     ${sug.length?`<div><span class="note">${K.ciudades[a.pais]?'Ciudades sugeridas, con transporte, aeropuertos y dato curioso':'Sugerencia'}</span><div class="picks">${sug.map((c,i)=>`<label><input type="checkbox" data-s="${i}"${st.sel.has(c.nombre)||have.has(c.nombre)?' checked':''}${have.has(c.nombre)?' disabled':''}>${esc(c.nombre)}</label>`).join('')}</div></div>`:''}
+     <div><label>Buscar otra ciudad<div style="display:flex;gap:8px"><input id="qC" value="${esc(st.q)}" placeholder="Ej. Barichara" autocomplete="off"><button type="button" id="goC">Buscar</button></div></label>
+     <div class="list" style="margin-top:8px">${st.busy?'<p class="note">Buscando…</p>':st.res.map((r,i)=>`<label class="item" style="border-left-width:1px;display:flex;gap:10px;align-items:flex-start;color:var(--ink)"><input type="checkbox" data-r="${i}" style="width:20px;min-height:20px;margin-top:3px"${st.sel.has(r.title)?' checked':''}><span><b style="font-size:16px">${esc(r.title)}</b><br><span class="note">${esc(r.snippet.slice(0,110))}…</span></span></label>`).join('')}</div></div>
+     <p class="note" style="margin:0">${st.sel.size?`Se crearán ${st.sel.size} ${st.sel.size===1?'álbum':'álbumes'}: ${[...st.sel.keys()].map(esc).join(', ')}`:'Elige una o varias ciudades.'}</p>
+     <div class="row"><button value="no" formnovalidate>Cancelar</button><button class="pri" value="ok"${st.sel.size?'':' disabled'}>Crear álbumes</button></div>`;
+    dlgForm.querySelectorAll('[data-s]').forEach(x=>x.onchange=()=>{const c=sug[x.dataset.s];x.checked?st.sel.set(c.nombre,c):st.sel.delete(c.nombre);draw()});
+    dlgForm.querySelectorAll('[data-r]').forEach(x=>x.onchange=()=>{const r=st.res[x.dataset.r];const nombre=r.title.replace(/ \(.*\)$/,'');x.checked?st.sel.set(r.title,{nombre,wiki:r.title,tema:''}):st.sel.delete(r.title);draw()});
+    const q=dlgForm.querySelector('#qC'),go=async()=>{st.q=q.value.trim();if(!st.q)return;st.busy=true;draw();st.res=await wikiSearch(st.q+' '+a.pais);st.busy=false;draw()};
+    dlgForm.querySelector('#goC').onclick=go;q.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
+  };
+  dlgForm.onsubmit=e=>{e.preventDefault();if(e.submitter?.value!=='ok')return dlg.close();const l=[...st.sel.values()];dlg.close();addCities(a,l)};
+  draw();dlg.onclose=null;dlg.returnValue='';dlg.showModal();
+}
+function editCityDialog(c){
+  dlgForm.onsubmit=null;dlgForm.oninput=null;const st={res:[],q:c.nombre};
+  const draw=()=>{dlgForm.innerHTML=`<h3 style="font-size:24px">${esc(c.nombre)}</h3><label>Nombre<input id="nm" value="${esc(c.nombre)}" maxlength="80"></label>
+   <label>Buscar otra foto de portada (lugar de Wikipedia)<div style="display:flex;gap:8px"><input id="qF" value="${esc(st.q)}"><button type="button" id="goF">Buscar</button></div></label>
+   <div class="picks" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr))">${st.res.map((w,i)=>`<button type="button" data-f="${i}" style="height:auto;padding:6px;display:grid;gap:4px;text-align:left"><img src="${esc(w.thumb)}" alt="" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px"><span style="font-size:13px">${esc(w.title)}</span></button>`).join('')}</div>
+   <div class="row"><button type="button" id="delC" style="margin-right:auto">Borrar ciudad</button><button value="no" formnovalidate>Cancelar</button><button class="pri" value="ok">Guardar nombre</button></div>`;
+   const go=async()=>{const r=await wikiSearch(dlgForm.querySelector('#qF').value);st.q=dlgForm.querySelector('#qF').value;st.res=(await Promise.all(r.map(x=>wiki(x.title)))).filter(w=>w&&w.thumb);draw()};
+   dlgForm.querySelector('#goF').onclick=go;
+   dlgForm.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{const w=st.res[b.dataset.f];const d=clone(c);d.foto={thumb:w.thumb,big:w.big,file:w.file,title:w.title};dlg.close();saveSec(d)});
+   dlgForm.querySelector('#delC').onclick=()=>{dlg.close();setTimeout(()=>confirmDlg(`¿Borrar ${c.nombre} con sus lugares, hospedajes, fotos y gastos?`,async()=>{await deleteSec(c);location.hash='a-'+c.album_id;render()}),0)}};
+  dlgForm.onsubmit=e=>{e.preventDefault();const v=dlgForm.querySelector('#nm').value.trim();dlg.close();if(e.submitter?.value==='ok'&&v&&v!==c.nombre)saveSec({...clone(c),nombre:v.slice(0,80)})};
+  draw();dlg.onclose=null;dlg.returnValue='';dlg.showModal();
+}
+
 let editing={};
 function viewSec(c){
   theme(c);document.title=c.nombre+' · Mis viajes';
   const a=getA(c.album_id),ed=editing[c.id]||{},fotos=c.fotos||[],lug=c.lugares||[],hos=c.hospedajes||[];
   fotos.forEach(f=>pending.push(f.path));
   const L=ed.lugar?lug.find(x=>x.id===ed.lugar):null,H=ed.hosp?hos.find(x=>x.id===ed.hosp):null;
-  app.innerHTML=`<section class="band hero"><div class="wrap"><div><a class="back" href="#a-${esc(c.album_id)}">← ${esc(a?.nombre||'Álbum')}</a><h1>${esc(c.nombre)}</h1><p class="sub">${esc(c.sub||'Mi viaje')}</p><div class="actions"><a class="btn" style="background:var(--c3);color:${onC(c.c3)};border:0" href="#g-${esc(c.id)}">Ver gastos</a><button class="ghost" id="editC" type="button">Editar página</button></div></div><div class="spin">${motif(c)}</div></div><div class="flagbar">${stripe(c)}</div></section>
+  app.innerHTML=cityHero(c,a)+`<section class="band" style="padding-bottom:0"><div class="wrap" id="info"><p class="note">Cargando información de la ciudad…</p></div></section>
   <section class="band"><div class="wrap"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><h2 style="margin:0">Fotos</h2><label class="btn pri" style="color:var(--on1)">Subir fotos<input id="up" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden></label></div><p class="note" id="upMsg">Toca el texto bajo cada foto para escribirle una nota.</p>
   ${fotos.length?`<div class="photos">${fotos.map((f,i)=>`<figure class="pol" style="--r:${[-1.5,1,-.6,1.4][i%4]}deg;margin:0"><img src="${img(f.path)}" alt="${esc(f.cap||'Foto')}" data-view="${i}"><button class="x" type="button" data-delf="${i}" aria-label="Quitar foto">✕</button><input value="${esc(f.cap)}" placeholder="Escribe una nota…" data-cap="${i}" aria-label="Nota de la foto"></figure>`).join('')}</div>`:`<div class="empty" style="margin-top:14px">Aún no hay fotos de ${esc(c.nombre)}.</div>`}</div></section>
   <section class="band sec"><div class="wrap cols">
@@ -169,7 +316,8 @@ function viewSec(c){
     <div class="list">${hos.length?[...hos].sort((x,y)=>(x.desde||'').localeCompare(y.desde||'')).map(x=>{const n=x.desde&&x.hasta?Math.round((new Date(x.hasta)-new Date(x.desde))/864e5):0;return`<div class="item"><div class="top"><div><b>${esc(x.nombre)}</b> <span class="stars" aria-label="${Number(x.cal)||0} de 5">${'★'.repeat(Number(x.cal)||0)}</span><div class="note">${esc(x.tipo)}${x.ciudad?' · '+esc(x.ciudad):''}${x.desde?' · '+fmtD(x.desde):''}${x.hasta?' al '+fmtD(x.hasta):''}${n>0?` · ${n} ${n===1?'noche':'noches'}`:''}</div></div><div class="acts"><button class="mini" data-eh="${esc(x.id)}" type="button">Editar</button><button class="mini" data-dh="${esc(x.id)}" type="button">Borrar</button></div></div>${x.nota?`<p class="hand" style="margin:8px 0 0">${esc(x.nota)}</p>`:''}</div>`}).join(''):'<div class="empty">Agrega dónde te quedaste.</div>'}</div>
    </div></div></section>`;
   const fd=f=>Object.fromEntries(new FormData(f));
-  document.getElementById('editC').onclick=()=>secDialog(c);
+  document.getElementById('editC').onclick=()=>editCityDialog(c);
+  fillInfo(c,a);
   document.getElementById('fL').onsubmit=e=>{e.preventDefault();const d=clone(c),v=fd(e.target);d.lugares=d.lugares||[];if(L)Object.assign(d.lugares.find(x=>x.id===L.id),v);else d.lugares.push({id:uid(),...v});editing[c.id]={};saveSec(d)};
   document.getElementById('fH').onsubmit=e=>{e.preventDefault();const d=clone(c),v=fd(e.target);v.cal=Number(v.cal);d.hospedajes=d.hospedajes||[];if(H)Object.assign(d.hospedajes.find(x=>x.id===H.id),v);else d.hospedajes.push({id:uid(),...v});editing[c.id]={};saveSec(d)};
   app.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>{editing[c.id]={};render()});
@@ -196,7 +344,7 @@ async function upload(id,files){
   }
 }
 function viewGastos(c){
-  theme(c);document.title='Gastos · '+c.nombre;
+  theme(c);document.title='Gastos · '+c.nombre;if(c.foto?.thumb)photoTheme(c.foto.thumb,c);
   const last=ls.get('viajes-moneda','COP'),tasas=c.tasas||{},g=[...(c.gastos||[])].sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||''));
   const byCur={};g.forEach(x=>byCur[x.moneda]=(byCur[x.moneda]||0)+Number(x.monto||0));
   const rate=m=>m==='COP'?1:Number(tasas[m])||0;
@@ -204,7 +352,7 @@ function viewGastos(c){
   const cop=Object.entries(byCur).reduce((a,[m,v])=>a+v*rate(m),0);
   const byCat={};g.forEach(x=>{const r=rate(x.moneda);if(r)byCat[x.cat]=(byCat[x.cat]||0)+x.monto*r});
   const maxC=Math.max(1,...Object.values(byCat)),days=new Set(g.map(x=>x.fecha).filter(Boolean)).size;
-  app.innerHTML=`<section class="band hero" style="padding-bottom:40px"><div class="wrap"><div><a class="back" href="#p-${esc(c.id)}">← Volver a ${esc(c.nombre)}</a><h1>Gastos en ${esc(c.nombre)}</h1><p class="sub">${g.length?`${g.length} ${g.length===1?'gasto anotado':'gastos anotados'}`:'Anota cada gasto a mano, en la moneda en que pagaste.'}</p></div><div class="spin" style="max-width:340px;justify-self:end;width:100%">${motif(c)}</div></div><div class="flagbar">${stripe(c)}</div></section>
+  app.innerHTML=cityHero(c,getA(c.album_id),true)+`
   <section class="band"><div class="wrap">
    <div class="kpis"><div class="kpi"><div class="note">Total en pesos colombianos</div><div class="v">${money(cop,'COP')}</div><div class="note">${missing.length?`Falta la tasa de ${missing.map(esc).join(', ')}`:days?`${money(cop/days,'COP')} por día con gastos`:'Sin gastos todavía'}</div></div>
    ${Object.entries(byCur).map(([m,v])=>`<div class="kpi"><div class="note">Pagado en ${esc(m)}</div><div class="v">${money(v,m)}</div>${m!=='COP'&&rate(m)?`<div class="note">≈ ${money(v*rate(m),'COP')}</div>`:''}</div>`).join('')}</div>
@@ -224,49 +372,6 @@ function confirmDlg(q,yes,label){
   dlgForm.onsubmit=null;dlgForm.oninput=null;
   dlgForm.innerHTML=`<h3 style="font-size:22px">${esc(q)}</h3><div class="row"><button value="no">Cancelar</button><button class="pri" value="si">${label||'Sí, borrar'}</button></div>`;
   dlg.onclose=()=>{if(dlg.returnValue==='si')yes()};dlg.returnValue='';dlg.showModal();
-}
-// editar página (c), agregar página a un álbum (album), o editar el álbum (isAlbum)
-function secDialog(c,album,isAlbum){
-  const t=c?{...c}:{nombre:'',sub:'',c1:PALETTES[0][0],c2:PALETTES[0][1],c3:PALETTES[0][2],motivo:'sol'};
-  dlgForm.onsubmit=null;
-  const what=isAlbum?'álbum':'página';
-  dlgForm.innerHTML=`<h3 style="font-size:24px">${c?'Editar '+what:'Agregar '+(album.tipo==='pais'?'departamento o región':'país')}</h3>
-   <label>Nombre<input name="nombre" required maxlength="80" value="${esc(t.nombre)}"></label>
-   <label>Subtítulo<input name="sub" maxlength="120" value="${esc(t.sub)}" placeholder="Ej. Viaje de 2027"></label>
-   <div id="prev" style="border-radius:10px;overflow:hidden;aspect-ratio:5/3"></div>
-   <div><span class="note">Colores sugeridos</span><div class="swatches">${PALETTES.map((p,i)=>`<button type="button" data-pal="${i}" aria-label="Paleta ${i+1}" style="background:linear-gradient(${p[0]} 0 50%,${p[1]} 50% 75%,${p[2]} 75%)"></button>`).join('')}</div></div>
-   <div class="grid-f"><label>Principal<input type="color" name="c1" value="${hex(t.c1)}"></label><label>Secundario<input type="color" name="c2" value="${hex(t.c2)}"></label><label>Acento<input type="color" name="c3" value="${hex(t.c3)}"></label><label>Motivo<select name="motivo">${Object.entries(MOTIFS).map(([k,v])=>`<option value="${k}"${t.motivo===k?' selected':''}>${v}</option>`).join('')}</select></label></div>
-   <div class="row">${c?`<button type="button" id="delC" style="margin-right:auto">Borrar ${what}</button>`:''}<button value="no" formnovalidate>Cancelar</button><button class="pri" value="ok">${c?'Guardar':'Agregar'}</button></div>`;
-  const draw=()=>{dlgForm.querySelector('#prev').innerHTML=motif(t)};draw();
-  dlgForm.oninput=e=>{const n=e.target.name;if(n)t[n]=e.target.value;if(['c1','c2','c3','motivo'].includes(n))draw()};
-  dlgForm.querySelectorAll('[data-pal]').forEach(b=>b.onclick=()=>{[t.c1,t.c2,t.c3]=PALETTES[b.dataset.pal];['c1','c2','c3'].forEach(k=>dlgForm.elements[k].value=t[k]);draw()});
-  const del=dlgForm.querySelector('#delC');
-  if(del)del.onclick=()=>{dlg.onclose=null;dlg.close();setTimeout(()=>confirmDlg(isAlbum?`¿Borrar el álbum ${c.nombre} con todas sus páginas, fotos y gastos?`:`¿Borrar ${c.nombre} con sus lugares, hospedajes, fotos y gastos?`,async()=>{const back=isAlbum?'inicio':'a-'+c.album_id;await (isAlbum?deleteAlbum(c):deleteSec(c));location.hash=back;render()}),0)};
-  dlg.onclose=()=>{if(dlg.returnValue!=='ok'||!t.nombre.trim())return;const v={nombre:t.nombre.trim().slice(0,80),sub:t.sub.trim().slice(0,120),c1:hex(t.c1),c2:hex(t.c2),c3:hex(t.c3),motivo:MOTIFS[t.motivo]?t.motivo:'sol'};
-    if(isAlbum)saveAlbum({...c,...v});else if(c)saveSec({...clone(c),...v});else addSec(album.id,v)};
-  dlg.returnValue='';dlg.showModal();
-}
-function albumDialog(){
-  const st={tipo:'continente',cont:Object.keys(T.continentes)[0],pais:'Colombia',otro:''};
-  const draw=()=>{
-    const list=st.tipo==='continente'?parse(T.continentes[st.cont]):st.tipo==='pais'&&T.paises[st.pais]?parse(T.paises[st.pais].lista):[];
-    dlgForm.innerHTML=`<h3 style="font-size:24px">Nuevo álbum</h3>
-     <div class="seg" role="group" aria-label="Tipo de álbum">${[['continente','Continente'],['pais','Un país'],['libre','En blanco']].map(([k,l])=>`<button type="button" data-t="${k}" aria-pressed="${st.tipo===k}">${l}</button>`).join('')}</div>
-     ${st.tipo==='continente'?`<label>Continente<select id="sCont">${Object.keys(T.continentes).map(k=>`<option${k===st.cont?' selected':''}>${k}</option>`).join('')}</select></label><div><div style="display:flex;justify-content:space-between;align-items:center"><span class="note">Países que tendrá el álbum</span><button type="button" class="link" id="none">Invertir selección</button></div><div class="picks">${list.map((x,i)=>`<label><input type="checkbox" name="pick" value="${i}" checked>${esc(x.nombre)}</label>`).join('')}</div></div>`:''}
-     ${st.tipo==='pais'?`<label>País<select id="sPais">${Object.keys(T.paises).map(k=>`<option${k===st.pais?' selected':''}>${k} (${T.paises[k].sub.toLowerCase()})</option>`).join('')}<option value="__otro"${st.pais==='__otro'?' selected':''}>Otro país (agrego las regiones yo)</option></select></label>${st.pais==='__otro'?`<label>Nombre del país<input name="otro" value="${esc(st.otro)}" required maxlength="80"></label>`:`<p class="note" style="margin:0">Se crearán ${list.length} páginas, una por departamento, cada una con sus colores. Puedes quitar las que no necesites.</p><div class="picks">${list.map((x,i)=>`<label><input type="checkbox" name="pick" value="${i}" checked>${esc(x.nombre)}</label>`).join('')}</div>`}`:''}
-     ${st.tipo==='libre'?`<label>Nombre del álbum<input name="otro" value="${esc(st.otro)}" required maxlength="80" placeholder="Ej. Ruta del café"></label>`:''}
-     <div class="row"><button value="no" formnovalidate>Cancelar</button><button class="pri" value="ok" id="mk">Crear álbum</button></div>`;
-    dlgForm.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{st.tipo=b.dataset.t;draw()});
-    const sc=dlgForm.querySelector('#sCont');if(sc)sc.onchange=()=>{st.cont=sc.value;draw()};
-    const sp=dlgForm.querySelector('#sPais');if(sp)sp.onchange=()=>{st.pais=sp.value==='__otro'?'__otro':sp.value.replace(/ \(.*$/,'');draw()};
-    const nn=dlgForm.querySelector('#none');if(nn)nn.onclick=()=>dlgForm.querySelectorAll('[name=pick]').forEach(x=>x.checked=!x.checked);
-    const o=dlgForm.querySelector('[name=otro]');if(o)o.oninput=()=>st.otro=o.value;
-    dlgForm.onsubmit=e=>{e.preventDefault();const picks=[...dlgForm.querySelectorAll('[name=pick]:checked')].map(x=>list[x.value]);dlg.close('ok');
-      if(st.tipo==='continente')createAlbum({nombre:st.cont,sub:'',tipo:'continente',c1:'#3b2418',c2:'#8a5a3b',c3:'#e0b24a',motivo:'montanas'},picks);
-      else if(st.tipo==='pais'&&st.pais!=='__otro'){const p=T.paises[st.pais];createAlbum({nombre:st.pais,sub:p.sub,tipo:'pais',c1:'#'+p.colores[0],c2:'#'+p.colores[1],c3:'#'+p.colores[2],motivo:p.motivo},picks)}
-      else if(st.otro.trim())createAlbum({nombre:st.otro.trim(),sub:'',tipo:st.tipo,c1:'#3b2418',c2:'#8a5a3b',c3:'#e0b24a',motivo:'sol'},[]);};
-  };
-  dlgForm.oninput=null;draw();dlg.onclose=null;dlg.returnValue='';dlg.showModal();
 }
 viewer.onclick=()=>viewer.close();
 
