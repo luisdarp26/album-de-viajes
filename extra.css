@@ -1,0 +1,21 @@
+/* añadidos del sitio: acceso, barra superior, selector de plantillas */
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px max(5vw,16px);background:var(--cover);color:#f6efe6;flex-wrap:wrap}
+.topbar a{color:inherit;text-decoration:none;font-weight:800;font-size:18px}
+.topbar .who{display:flex;gap:10px;align-items:center;font-size:14px;flex-wrap:wrap}
+.topbar button{min-height:38px;background:transparent;color:inherit;border-color:#8a6a55}
+.auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+.auth .art{background:var(--cover);color:#f6efe6;padding:clamp(28px,5vw,72px);display:grid;align-content:center;gap:18px;background-image:radial-gradient(circle at 20% 0,#5a3826 0,transparent 55%)}
+.auth .art .spin svg{border:8px solid #fff;border-radius:6px;box-shadow:0 14px 34px rgba(0,0,0,.28);transform:rotate(-1.5deg);background:#fff;width:100%;height:auto;max-width:520px}
+.auth .panel{padding:clamp(28px,5vw,72px);display:grid;align-content:center}
+.auth form{display:grid;gap:14px;max-width:420px;width:100%}
+.tabs{display:flex;gap:6px;margin-bottom:6px}
+.tabs button[aria-pressed=true]{background:var(--cover);color:#fff;border-color:transparent}
+.link{background:none;border:0;padding:0;min-height:0;color:var(--soft);text-decoration:underline;font-weight:500;font-size:14px}
+.ok{background:#e3f4e6;color:#14532d;border-radius:10px;padding:10px 12px;font-size:14px}
+.bad{background:#fde2e1;color:#7f1d1d;border-radius:10px;padding:10px 12px;font-size:14px}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:6px;max-height:240px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:10px}
+.picks label{flex-direction:row;display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px;min-height:36px}
+.picks input{width:20px;min-height:20px;height:20px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.seg button[aria-pressed=true]{background:var(--cover);color:#fff;border-color:transparent}
+@media(max-width:760px){.auth{grid-template-columns:minmax(0,1fr)}.auth .art{min-height:auto}}
