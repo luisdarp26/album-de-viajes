@@ -9,7 +9,7 @@ window.CATALOGO = {
     "Europa": "Europa", "Asia": "Asia", "África": "África", "Oceanía": "Oceanía"
   },
   temas: {
-    "Colombia": ["Valle de Cocora","Paisaje Cultural Cafetero","Cartagena de Indias","Parque nacional natural Tayrona","Medellín"],
+    "Colombia": ["Valle de Cocora","Cartagena de Indias","Parque nacional natural Tayrona","Medellín","Caño Cristales"],
     "Perú": ["Machu Picchu","Vinicunca","Lago Titicaca","Cuzco"],
     "Argentina": ["Glaciar Perito Moreno","Cataratas del Iguazú","Buenos Aires"],
     "Bolivia": ["Salar de Uyuni","La Paz","Lago Titicaca"],
@@ -58,7 +58,7 @@ Barranquilla|Barranquilla|Carnaval de Barranquilla|Transmetro (buses BRT); buses
 Cartagena|Cartagena de Indias||Transcaribe (buses BRT); lanchas a las islas del Rosario|Aeropuerto Internacional Rafael Núñez (CTG)|Su centro histórico amurallado es Patrimonio de la Humanidad desde 1984.
 Santa Marta|Santa Marta (Colombia)|Parque nacional natural Tayrona|Buses urbanos; taxis; lanchas a las playas del Tayrona|Aeropuerto Internacional Simón Bolívar (SMR)|Fundada en 1525, es la ciudad más antigua de Colombia que sigue en pie.
 Bucaramanga|Bucaramanga|Cañón del Chicamocha|Metrolínea (buses BRT); buses urbanos|Aeropuerto Internacional Palonegro (BGA, en Lebrija)|Se le conoce como la Ciudad de los Parques.
-Pereira|Pereira|Paisaje Cultural Cafetero|Megabús (buses BRT); Megacable|Aeropuerto Internacional Matecaña (PEI)|Hace parte del Paisaje Cultural Cafetero, Patrimonio de la Humanidad.
+Pereira|Pereira||Megabús (buses BRT); Megacable|Aeropuerto Internacional Matecaña (PEI)|Hace parte del Paisaje Cultural Cafetero, Patrimonio de la Humanidad.
 Manizales|Manizales|Nevado del Ruiz|Cable aéreo de Manizales; buses urbanos|Aeropuerto La Nubia (MZL)|En días despejados se ve el Nevado del Ruiz desde la ciudad.
 Armenia|Armenia (Colombia)|Parque del Café|Buses urbanos; buses intermunicipales a Salento y Filandia|Aeropuerto Internacional El Edén (AXM)|Es la capital del Quindío, en el corazón de la zona cafetera.
 Salento|Salento (Quindío)|Valle de Cocora|Jeeps "Willys" al Valle de Cocora; buses desde Armenia y Pereira|Aeropuerto El Edén (AXM, Armenia); Aeropuerto Matecaña (PEI, Pereira)|En el Valle de Cocora crece la palma de cera, árbol nacional de Colombia y una de las palmas más altas del mundo.

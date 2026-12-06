@@ -22,10 +22,10 @@ const mem={};
 const fileOf=src=>{try{const p=decodeURIComponent(new URL(src).pathname).split('/');const i=p.indexOf('thumb');return i>=0?p[i+3]:p[p.length-1]}catch(e){return''}};
 const sized=(s,w)=>{if(!s?.thumbnail)return s?.originalimage?.source||'';const t=s.thumbnail.source,ow=s.originalimage?.width||0;if(ow&&ow<=w)return s.originalimage.source;return t.replace(/\/(\d+)px-/,'/'+w+'px-')};
 async function wiki(title){
-  if(!title)return null;const key='wk3:'+title;if(mem[key])return mem[key];
+  if(!title)return null;const key='wk4:'+title;if(mem[key])return mem[key];
   const c=ls.get(key,null);if(c&&Date.now()-c.t<7*864e5)return mem[key]=c.v;
   mem[key]=(async()=>{try{const s=await fetch(WK+'/api/rest_v1/page/summary/'+encodeURIComponent(title.replace(/ /g,'_'))).then(r=>r.ok?r.json():null);if(!s||s.type==='disambiguation')return null;
-    const v={title:s.title,extract:s.extract||'',thumb:sized(s,500),big:sized(s,1280),file:s.originalimage?fileOf(s.originalimage.source):'',url:s.content_urls?.desktop?.page||'',qid:s.wikibase_item||''};ls.set(key,{t:Date.now(),v});return v}catch(e){return null}})();
+    const mapa=/(map|mapa|locator|location|ubicaci|svg$)/i.test(s.originalimage?.source||'');const v={title:s.title,extract:s.extract||'',thumb:mapa?'':sized(s,500),big:mapa?'':sized(s,1280),file:s.originalimage&&!mapa?fileOf(s.originalimage.source):'',url:s.content_urls?.desktop?.page||'',qid:s.wikibase_item||''};ls.set(key,{t:Date.now(),v});return v}catch(e){return null}})();
   return mem[key];
 }
 async function wikiSearch(q){try{const j=await fetch(WK+'/w/api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch='+encodeURIComponent(q)).then(r=>r.json());return j.query.search.map(s=>({title:s.title,snippet:s.snippet.replace(/<[^>]+>/g,'')}))}catch(e){return[]}}
@@ -215,10 +215,10 @@ function viewAlbum(a){
   document.getElementById('addC').onclick=document.getElementById('addC2').onclick=()=>cityDialog(a);
   document.getElementById('delA').onclick=()=>confirmDlg(`¿Borrar ${a.nombre} con todas sus ciudades, fotos y gastos?`,async()=>{await deleteAlbum(a);location.hash='inicio';render()});
   (async()=>{const ws=(await Promise.all(temas.slice(0,4).map(wiki))).filter(w=>w&&w.big);if(!ws.length||!document.getElementById('phbg'))return;
-    let i=0;const show=()=>{const w=ws[i%ws.length],bg=document.getElementById('phbg');if(!bg)return clearInterval(tm);bg.style.backgroundImage=`url("${w.big.replace(/"/g,'%22')}")`;document.getElementById('cred').innerHTML=credit(w);document.querySelectorAll('#strip button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i%ws.length))};
-    document.getElementById('strip').innerHTML=ws.map((w,j)=>`<button type="button" data-i="${j}" aria-label="${esc(w.title)}"><img src="${esc(w.thumb)}" alt=""><span>${esc(w.title)}</span></button>`).join('');
-    document.querySelectorAll('#strip button').forEach(b=>b.onclick=()=>{i=+b.dataset.i;show()});
-    show();photoTheme(ws[0].thumb,a);const tm=matchMedia('(prefers-reduced-motion: reduce)').matches?0:setInterval(()=>{i++;show()},7000);
+    let i=0;const bg=document.getElementById('phbg'),cr=document.getElementById('cred'),sp=document.getElementById('strip');const show=()=>{if(!bg.isConnected)return clearInterval(tm);const w=ws[i%ws.length];bg.style.backgroundImage=`url("${w.big.replace(/"/g,'%22')}")`;cr.innerHTML=credit(w);sp.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i%ws.length))};
+    sp.innerHTML=ws.map((w,j)=>`<button type="button" data-i="${j}" aria-label="${esc(w.title)}"><img src="${esc(w.thumb)}" alt=""><span>${esc(w.title)}</span></button>`).join('');
+    sp.querySelectorAll('button').forEach(b=>b.onclick=()=>{i=+b.dataset.i;show()});
+    let tm=0;show();photoTheme(ws[0].thumb,a);tm=matchMedia('(prefers-reduced-motion: reduce)').matches?0:setInterval(()=>{i++;show()},7000);
     const d=await wiki(a.pais);const el=document.getElementById('cdesc');if(d&&el)el.textContent=d.extract.split('. ').slice(0,3).join('. ').replace(/\.?$/,'.')})();
 }
 function viewLegacy(a){
