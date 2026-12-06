@@ -98,13 +98,13 @@ function banner(){document.getElementById('banner').innerHTML=err?`<div class="b
 async function loadAll(){
   const [a,s]=await Promise.all([sb.from('albums').select('*').order('orden'),sb.from('sections').select('*').order('orden')]);
   if(a.error||s.error){showErr('No se pudieron cargar tus álbumes. Revisa tu conexión y recarga la página.');return}
-  albums=a.data;secs=s.data;loaded=true;render();
+  await loadShare();albums=a.data;secs=s.data;loaded=true;render();
 }
-const SFIELDS=['nombre','sub','c1','c2','c3','motivo','orden','lugares','hospedajes','gastos','fotos','tasas'];
+const SFIELDS=['nombre','sub','c1','c2','c3','motivo','orden','lugares','hospedajes','gastos','fotos','tasas','foto','wiki'];
 function saveSec(s){
   const i=secs.findIndex(x=>x.id===s.id);if(i>=0)secs[i]=s;render();
   const body={};SFIELDS.forEach(k=>body[k]=s[k]);body.updated_at=new Date().toISOString();
-  queues[s.id]=(queues[s.id]||Promise.resolve()).then(async()=>{const{error}=await sb.from('sections').update(body).eq('id',s.id);if(error)showErr('No se pudo guardar el último cambio. Revisa tu conexión e inténtalo de nuevo.')});
+  queues[s.id]=(queues[s.id]||Promise.resolve()).then(async()=>{const{error}=await sb.from('sections').update(body).eq('id',s.id);if(error){const m=error.message||'';showErr(/sin_permiso_cargar/.test(m)?'No tienes permiso para agregar información en este álbum.':/sin_permiso_editar/.test(m)?'No tienes permiso para editar en este álbum.':/sin_permiso_borrar/.test(m)?'No tienes permiso para borrar en este álbum.':/sin_permiso/.test(m)?'Ya no tienes acceso a este álbum.':'No se pudo guardar el último cambio. Revisa tu conexión e inténtalo de nuevo.');loadAll()}});
   return queues[s.id];
 }
 async function saveAlbum(a){
@@ -131,7 +131,8 @@ function render(){
   pending=[];
   const h=decodeURIComponent(location.hash.slice(1));let x;
   if(!loaded){app.innerHTML='<section class="band"><p class="note">Abriendo tus álbumes…</p></section>';return}
-  if(h.startsWith('g-')&&(x=getS(h.slice(2))))viewGastos(x);
+  if(h==='admin')viewAdmin();
+  else if(h.startsWith('g-')&&(x=getS(h.slice(2))))viewGastos(x);
   else if(h.startsWith('p-')&&(x=getS(h.slice(2))))viewSec(x);
   else if(h.startsWith('a-')&&(x=getA(h.slice(2))))viewAlbum(x);
   else viewShelf();
@@ -139,7 +140,7 @@ function render(){
 }
 function topbar(){
   const n=user.user_metadata?.nombre||user.email;
-  document.getElementById('top').innerHTML=`<nav class="topbar"><a href="#inicio">Mis viajes</a><div class="who"><span>${esc(n)}</span><button type="button" id="out">Cerrar sesión</button></div></nav>`;
+  document.getElementById('top').innerHTML=`<nav class="topbar"><a href="#inicio">Mis viajes</a><div class="who">${isAdmin?'<a href="#admin" style="font-size:14px;font-weight:600">Usuarios</a>':''}<span>${esc(n)}</span><button type="button" id="out">Cerrar sesión</button></div></nav>`;
   document.getElementById('out').onclick=async()=>{await sb.auth.signOut();location.hash='';};
 }
 function viewAuth(){
@@ -196,12 +197,12 @@ const cardImg=(s)=>{const f=(s.fotos||[])[0];if(f){pending.push(f.path);return`<
 function viewShelf(){
   theme(null);document.title='Mis viajes';
   const n=(user.user_metadata?.nombre||'').split(' ')[0];
-  const groups={};for(const a of [...albums].sort(byOrden)){const g=a.tipo==='pais'?(a.continente||'Otros'):'Otros álbumes';(groups[g]=groups[g]||[]).push(a)}
-  const order=[...Object.keys(K.continentes),'Otros','Otros álbumes'].filter(g=>groups[g]);
-  app.innerHTML=`<section class="band cover"><div class="wrap"><div><p class="hand" style="color:#e0b24a;margin:0 0 6px">Mi biblioteca de viajes</p><h1>${n?'Los viajes de '+esc(n):'Mis viajes'}</h1><p>Un álbum por país y, dentro de cada uno, un álbum por ciudad con sus fotos, lugares, hospedajes y gastos.</p><div class="stamp"><span>${albums.length} ${albums.length===1?'país':'países'}</span><span>${secs.length} ciudades</span><span>${secs.reduce((a,s)=>a+(s.fotos||[]).length,0)} fotos</span></div><p style="margin-top:18px"><button class="acc" id="addA2" type="button" style="background:#e0b24a;color:#1a1a1a;border:0">Agregar países</button></p></div><div class="spin" id="coverPic">${motif({c1:'#5a3826',c2:'#8a5a3b',c3:'#e0b24a',motivo:'montanas',nombre:'Viajes'})}</div></div></section>
-  ${order.map(g=>`<section class="band" style="padding-bottom:8px"><div class="wrap"><h2>${esc(g)}</h2><div class="cards">${groups[g].map((a,i)=>{const ss=secs.filter(s=>s.album_id===a.id);return`<a class="pc" href="#a-${esc(a.id)}" style="--r:${[-1.4,1.1,-.7,1.3][i%4]}deg"><span class="tape"></span><div class="ph" data-country="${esc(a.tipo==='pais'?a.pais:'')}">${ss.find(s=>(s.fotos||[]).length)?cardImg(ss.find(s=>(s.fotos||[]).length)):motif(a)}</div><h3 style="margin-top:12px">${esc(a.nombre)}</h3><div class="meta">${ss.length} ${a.tipo==='pais'?(ss.length===1?'ciudad':'ciudades'):'páginas'}</div></a>`}).join('')}</div></div></section>`).join('')}
+  const groups={};for(const a of [...albums].sort(byOrden)){if(!own(a)&&memb[a.id]?.estado!=='aceptada')continue;const g=!own(a)?'Compartidos conmigo':a.tipo==='pais'?(a.continente||'Otros'):'Otros álbumes';(groups[g]=groups[g]||[]).push(a)}
+  const order=['Compartidos conmigo',...Object.keys(K.continentes),'Otros','Otros álbumes'].filter(g=>groups[g]);
+  app.innerHTML=invitesBanner()+`<section class="band cover"><div class="wrap"><div><p class="hand" style="color:#e0b24a;margin:0 0 6px">Mi biblioteca de viajes</p><h1>${n?'Los viajes de '+esc(n):'Mis viajes'}</h1><p>Un álbum por país y, dentro de cada uno, un álbum por ciudad con sus fotos, lugares, hospedajes y gastos.</p><div class="stamp"><span>${albums.length} ${albums.length===1?'país':'países'}</span><span>${secs.length} ciudades</span><span>${secs.reduce((a,s)=>a+(s.fotos||[]).length,0)} fotos</span></div><p style="margin-top:18px"><button class="acc" id="addA2" type="button" style="background:#e0b24a;color:#1a1a1a;border:0">Agregar países</button></p></div><div class="spin" id="coverPic">${motif({c1:'#5a3826',c2:'#8a5a3b',c3:'#e0b24a',motivo:'montanas',nombre:'Viajes'})}</div></div></section>
+  ${order.map(g=>`<section class="band" style="padding-bottom:8px"><div class="wrap"><h2>${esc(g)}</h2><div class="cards">${groups[g].map((a,i)=>{const ss=secs.filter(s=>s.album_id===a.id);return`<a class="pc" href="#a-${esc(a.id)}" style="--r:${[-1.4,1.1,-.7,1.3][i%4]}deg"><span class="tape"></span><div class="ph" data-country="${esc(a.tipo==='pais'?a.pais:'')}">${ss.find(s=>(s.fotos||[]).length)?cardImg(ss.find(s=>(s.fotos||[]).length)):motif(a)}</div><h3 style="margin-top:12px">${esc(a.nombre)}</h3><div class="meta">${own(a)?'':'De '+esc(memb[a.id]?.dueno||'')+' · '}${ss.length} ${a.tipo==='pais'?(ss.length===1?'ciudad':'ciudades'):'páginas'}</div></a>`}).join('')}</div></div></section>`).join('')}
   <section class="band"><div class="wrap"><div class="cards"><button class="pc add" id="addA" type="button"><span><b>+</b><br>Agregar países</span></button></div>${albums.length?'':'<p class="note">Empieza eligiendo un continente o busca un país directamente.</p>'}</div></section>`;
-  document.getElementById('addA').onclick=albumDialog;document.getElementById('addA2').onclick=albumDialog;
+  document.getElementById('addA').onclick=albumDialog;document.getElementById('addA2').onclick=albumDialog;bindInvites();
   app.querySelectorAll('[data-country]').forEach(async el=>{const p=el.dataset.country;if(!p||el.querySelector('img'))return;const w=await wiki((K.temas[p]||[])[0]||p);if(w?.thumb&&el.isConnected)el.innerHTML=`<img src="${esc(w.thumb)}" alt="${esc(w.title)}" loading="lazy">`});
   wiki('Machu Picchu').then(w=>{const el=document.getElementById('coverPic');if(w?.big&&el)el.innerHTML=`<img src="${esc(w.big)}" alt="Machu Picchu" style="width:100%;aspect-ratio:5/3;object-fit:cover;border:8px solid #fff;border-radius:6px;box-shadow:0 14px 34px rgba(0,0,0,.28);transform:rotate(1.5deg)">`});
 }
@@ -210,10 +211,11 @@ function viewAlbum(a){
   document.title=a.nombre+' · Mis viajes';theme(a);
   const ss=secs.filter(s=>s.album_id===a.id).sort(byOrden),temas=K.temas[a.pais]||[a.pais];
   const g=ss.flatMap(s=>(s.gastos||[]).map(x=>x.monto*(x.moneda==='COP'?1:Number((s.tasas||{})[x.moneda])||0))).reduce((p,v)=>p+v,0);
-  app.innerHTML=`<section class="photohero" id="ph"><div class="phbg" id="phbg"></div><div class="wrap phin"><a class="back" href="#inicio">← Mis viajes</a><p class="hand" style="margin:0">${esc(a.continente||'')}</p><h1>${esc(a.nombre)}</h1><p class="sub" id="ctyDesc">${ss.length} ${ss.length===1?'ciudad':'ciudades'}${g?' · '+money(g,'COP')+' en gastos':''}</p><div class="actions"><button class="acc" id="addC" type="button">Agregar ciudades</button><button class="ghost" id="delA" type="button">Borrar país</button></div><div class="strip" id="strip"></div><div id="cred"></div></div></section>
+  app.innerHTML=`<section class="photohero" id="ph"><div class="phbg" id="phbg"></div><div class="wrap phin"><a class="back" href="#inicio">← Mis viajes</a><p class="hand" style="margin:0">${esc(a.continente||'')}</p><h1>${esc(a.nombre)}</h1><p class="sub" id="ctyDesc">${ss.length} ${ss.length===1?'ciudad':'ciudades'}${g?' · '+money(g,'COP')+' en gastos':''}</p><p class="sub" id="permTag" style="margin-top:-8px"></p><div class="actions"><button class="acc" id="addC" type="button">Agregar ciudades</button><button class="ghost" id="shareA" type="button">Compartir</button><button class="ghost" id="delA" type="button">Borrar país</button></div><div class="strip" id="strip"></div><div id="cred"></div></div></section>
   <section class="band"><div class="wrap"><p id="cdesc" class="lead"></p><h2>Mis ciudades</h2>${ss.length?'':'<p class="note">Agrega las ciudades que visitaste: cada una tendrá su propio álbum.</p>'}<div class="cards">${ss.map((c,i)=>`<a class="pc" href="#p-${esc(c.id)}" style="--r:${[-1.6,1.2,-.8,1.5,-1.2,.9][i%6]}deg"><span class="tape"></span><div class="ph">${cardImg(c)}</div><h3 style="margin-top:12px">${esc(c.nombre)}</h3><div class="meta">${(c.lugares||[]).length} lugares · ${(c.hospedajes||[]).length} hospedajes · ${(c.fotos||[]).length} fotos</div></a>`).join('')}<button class="pc add" id="addC2" type="button"><span><b>+</b><br>Agregar ciudad</span></button></div></div></section>`;
-  document.getElementById('addC').onclick=document.getElementById('addC2').onclick=()=>cityDialog(a);
+  document.getElementById('addC').onclick=document.getElementById('addC2').onclick=()=>cityDialog(a);document.getElementById('shareA').onclick=()=>shareDialog(a);
   document.getElementById('delA').onclick=()=>confirmDlg(`¿Borrar ${a.nombre} con todas sus ciudades, fotos y gastos?`,async()=>{await deleteAlbum(a);location.hash='inicio';render()});
+  applyPerms(a);
   (async()=>{const ws=(await Promise.all(temas.slice(0,4).map(wiki))).filter(w=>w&&w.big);if(!ws.length||!document.getElementById('phbg'))return;
     let i=0;const bg=document.getElementById('phbg'),cr=document.getElementById('cred'),sp=document.getElementById('strip');const show=()=>{if(!bg.isConnected)return clearInterval(tm);const w=ws[i%ws.length];bg.style.backgroundImage=`url("${w.big.replace(/"/g,'%22')}")`;cr.innerHTML=credit(w);sp.querySelectorAll('button').forEach((b,j)=>b.setAttribute('aria-pressed',j===i%ws.length))};
     sp.innerHTML=ws.map((w,j)=>`<button type="button" data-i="${j}" aria-label="${esc(w.title)}"><img src="${esc(w.thumb)}" alt=""><span>${esc(w.title)}</span></button>`).join('');
@@ -292,9 +294,80 @@ function editCityDialog(c){
    const go=async()=>{const r=await wikiSearch(dlgForm.querySelector('#qF').value);st.q=dlgForm.querySelector('#qF').value;st.res=(await Promise.all(r.map(x=>wiki(x.title)))).filter(w=>w&&w.thumb);draw()};
    dlgForm.querySelector('#goF').onclick=go;
    dlgForm.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{const w=st.res[b.dataset.f];const d=clone(c);d.foto={thumb:w.thumb,big:w.big,file:w.file,title:w.title};dlg.close();saveSec(d)});
-   dlgForm.querySelector('#delC').onclick=()=>{dlg.close();setTimeout(()=>confirmDlg(`¿Borrar ${c.nombre} con sus lugares, hospedajes, fotos y gastos?`,async()=>{await deleteSec(c);location.hash='a-'+c.album_id;render()}),0)}};
+   if(!can(getA(c.album_id),'borrar'))dlgForm.querySelector('#delC').remove();else dlgForm.querySelector('#delC').onclick=()=>{dlg.close();setTimeout(()=>confirmDlg(`¿Borrar ${c.nombre} con sus lugares, hospedajes, fotos y gastos?`,async()=>{await deleteSec(c);location.hash='a-'+c.album_id;render()}),0)}};
   dlgForm.onsubmit=e=>{e.preventDefault();const v=dlgForm.querySelector('#nm').value.trim();dlg.close();if(e.submitter?.value==='ok'&&v&&v!==c.nombre)saveSec({...clone(c),nombre:v.slice(0,80)})};
   draw();dlg.onclose=null;dlg.returnValue='';dlg.showModal();
+}
+
+/* ---------- permisos, compartir y administración ---------- */
+let memb={},invites=[],isAdmin=false;
+const own=a=>a&&a.user_id===user?.id;
+const can=(a,p)=>{if(!a)return false;if(own(a))return true;const m=memb[a.id];return!!m&&m.estado==='aceptada'&&(p==='ver'||m['puede_'+p])};
+const permTxt=m=>{const l=['ver'];if(m.puede_cargar)l.push('cargar');if(m.puede_editar)l.push('editar');if(m.puede_borrar)l.push('borrar');return l.join(', ')};
+async function loadShare(){
+  const [i,ad]=await Promise.all([sb.rpc('mis_invitaciones'),sb.rpc('soy_admin')]);
+  invites=i.data||[];memb={};invites.forEach(x=>memb[x.album_id]=x);isAdmin=!!ad.data;
+}
+function applyPerms(a,c){
+  if(!a||own(a))return;
+  const hide=sel=>app.querySelectorAll(sel).forEach(e=>e.remove());
+  if(!can(a,'cargar')){hide('label.btn.pri:has(#up)');hide('#up');hide('#addC,#addC2');if(!(editing[c?.id]||{}).lugar)hide('#fL');if(!(editing[c?.id]||{}).hosp)hide('#fH');hide('#fG')}
+  if(!can(a,'editar')){hide('[data-el],[data-eh],#editC,#fT');app.querySelectorAll('[data-cap]').forEach(i=>i.readOnly=true)}
+  if(!can(a,'borrar')){hide('[data-dl],[data-dh],[data-delf],[data-dg]')}
+  hide('#delA,#shareA');
+  const m=memb[a.id];const tag=document.getElementById('permTag');if(tag&&m)tag.textContent=`Compartido por ${m.dueno} · puedes ${permTxt(m)}`;
+}
+function shareDialog(a){
+  dlgForm.onsubmit=null;dlgForm.oninput=null;let list=[],msg='';
+  const draw=()=>{
+    dlgForm.innerHTML=`<h3 style="font-size:24px">Compartir ${esc(a.nombre)}</h3><p class="note" style="margin:0">La persona debe tener cuenta en Mis viajes. Verá este país y todas sus ciudades.</p>
+     <div class="box" style="display:grid;gap:10px;background:var(--field);border-radius:12px;padding:12px"><label>Correo de la persona<input id="inv" type="email" placeholder="correo@ejemplo.com" autocomplete="off"></label>
+      <div class="chips">${[['c','Cargar información y fotos'],['e','Editar'],['b','Borrar']].map(([k,l])=>`<label style="display:flex;gap:6px;align-items:center;color:var(--ink);font-size:15px"><input type="checkbox" id="p${k}" style="width:20px;min-height:20px">${l}</label>`).join('')}</div>
+      <p class="note" style="margin:0">Sin marcar nada, solo podrá ver.</p>${msg}<button type="button" class="pri" id="sendInv">Enviar invitación</button></div>
+     <div><h4 style="margin:6px 0">Personas con acceso</h4><div class="list" style="margin-top:6px">${list.length?list.map((m,i)=>`<div class="item" style="border-left-width:1px"><div class="top"><div><b style="font-size:16px">${esc(m.nombre||m.email)}</b><div class="note">${esc(m.email)} · ${m.estado==='aceptada'?'aceptó':'invitación pendiente'}</div></div><button type="button" class="mini" data-rm="${i}">Quitar</button></div>
+       <div class="chips" style="margin-top:6px">${[['puede_cargar','Cargar'],['puede_editar','Editar'],['puede_borrar','Borrar']].map(([k,l])=>`<label style="display:flex;gap:6px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" data-m="${i}" data-k="${k}"${m[k]?' checked':''} style="width:20px;min-height:20px">${l}</label>`).join('')}</div></div>`).join(''):'<p class="note">Todavía no has compartido este país.</p>'}</div></div>
+     <div class="row"><button value="no" formnovalidate>Cerrar</button></div>`;
+    dlgForm.querySelector('#sendInv').onclick=async()=>{const e=dlgForm.querySelector('#inv').value.trim();if(!/^\S+@\S+\.\S+$/.test(e)){msg='<div class="bad">Escribe un correo válido.</div>';return draw()}
+      const{data,error}=await sb.rpc('invitar_miembro',{p_album:a.id,p_email:e,p_cargar:dlgForm.querySelector('#pc').checked,p_editar:dlgForm.querySelector('#pe').checked,p_borrar:dlgForm.querySelector('#pb').checked});
+      msg=error?'<div class="bad">No se pudo enviar la invitación.</div>':data==='no_registrado'?'<div class="bad">Ese correo no tiene cuenta. Pídele que se registre primero en este sitio.</div>':data==='eres_tu'?'<div class="bad">Ese es tu propio correo.</div>':'<div class="ok">Invitación enviada. La verá al entrar a Mis viajes.</div>';await load()};
+    dlgForm.querySelectorAll('[data-m]').forEach(x=>x.onchange=async()=>{const m=list[x.dataset.m];const{error}=await sb.from('album_members').update({[x.dataset.k]:x.checked}).eq('album_id',a.id).eq('user_id',m.user_id);if(error){msg='<div class="bad">No se pudo cambiar el permiso.</div>'}await load()});
+    dlgForm.querySelectorAll('[data-rm]').forEach(x=>x.onclick=async()=>{const m=list[x.dataset.rm];await sb.from('album_members').delete().eq('album_id',a.id).eq('user_id',m.user_id);msg='';await load()});
+  };
+  const load=async()=>{const r=await sb.rpc('miembros_de',{p_album:a.id});list=r.data||[];draw()};
+  dlgForm.onsubmit=e=>{e.preventDefault();dlg.close()};
+  draw();load();dlg.onclose=null;dlg.returnValue='';dlg.showModal();
+}
+function invitesBanner(){
+  const p=invites.filter(x=>x.estado==='pendiente');if(!p.length)return'';
+  return `<section class="band" style="padding-bottom:0"><div class="wrap"><div class="ic fact" style="display:grid;gap:10px"><h3 style="margin:0">Tienes ${p.length===1?'una invitación':p.length+' invitaciones'}</h3>${p.map(x=>`<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><span><b>${esc(x.dueno)}</b> te invitó a ver <b>${esc(x.album)}</b> (puedes ${esc(permTxt(x))})</span><span style="display:flex;gap:8px"><button class="pri mini" type="button" data-acc="${esc(x.album_id)}">Aceptar</button><button class="mini" type="button" data-dec="${esc(x.album_id)}">Rechazar</button></span></div>`).join('')}</div></div></section>`;
+}
+function bindInvites(){
+  app.querySelectorAll('[data-acc],[data-dec]').forEach(b=>b.onclick=async()=>{b.disabled=true;const id=b.dataset.acc||b.dataset.dec;await sb.rpc('responder_invitacion',{p_album:id,p_aceptar:!!b.dataset.acc});await loadShare();await loadAll()});
+}
+async function viewAdmin(){
+  theme(null);document.title='Usuarios · Mis viajes';
+  if(!isAdmin){app.innerHTML='<section class="band"><div class="wrap"><p>Esta sección es solo para administradores.</p></div></section>';return}
+  app.innerHTML='<section class="band"><div class="wrap"><h1>Usuarios</h1><p class="note">Cargando…</p></div></section>';
+  const{data,error}=await sb.rpc('admin_usuarios');
+  if(error){app.innerHTML='<section class="band"><div class="wrap"><p class="bad">No se pudieron cargar los usuarios.</p></div></section>';return}
+  const q=(viewAdmin.q||'').toLowerCase(),rows=data.filter(u=>!q||(u.nombre+' '+u.email).toLowerCase().includes(q));
+  const f=d=>d?new Date(d).toLocaleDateString('es-CO',{day:'numeric',month:'short',year:'numeric'}):'—';
+  app.innerHTML=`<section class="band"><div class="wrap"><a class="back" href="#inicio" style="color:var(--soft)">← Mis viajes</a><h1>Usuarios registrados</h1>
+   <div class="kpis" style="margin:18px 0"><div class="kpi"><div class="note">Personas</div><div class="v">${data.length}</div></div><div class="kpi"><div class="note">Sin confirmar correo</div><div class="v">${data.filter(u=>!u.confirmado).length}</div></div><div class="kpi"><div class="note">Bloqueadas</div><div class="v">${data.filter(u=>u.bloqueado).length}</div></div></div>
+   <label style="max-width:420px">Buscar por nombre o correo<input id="qU" value="${esc(viewAdmin.q||'')}"></label>
+   <table class="stack"><thead><tr><th>Nombre</th><th>Correo</th><th>Registro</th><th>Último acceso</th><th class="num">Países / ciudades</th><th>Estado</th><th></th></tr></thead><tbody>
+   ${rows.map(u=>`<tr><td><b>${esc(u.nombre||'—')}</b>${u.es_admin?' <span class="note">(admin)</span>':''}</td><td>${esc(u.email)}</td><td>${f(u.creado)}</td><td>${f(u.ultimo_acceso)}</td><td class="num">${u.paises} / ${u.ciudades}</td><td>${u.bloqueado?'Bloqueado':u.confirmado?'Activo':'Sin confirmar'}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="mini" type="button" data-ed="${esc(u.id)}">Editar</button>${u.id===user.id?'':`<button class="mini" type="button" data-bl="${esc(u.id)}">${u.bloqueado?'Desbloquear':'Bloquear'}</button><button class="mini" type="button" data-ad="${esc(u.id)}">${u.es_admin?'Quitar admin':'Hacer admin'}</button><button class="mini" type="button" data-del="${esc(u.id)}">Eliminar</button>`}</div></td></tr>`).join('')}</tbody></table></div></section>`;
+  const qU=document.getElementById('qU');qU.onchange=()=>{viewAdmin.q=qU.value;viewAdmin()};
+  const byId=id=>data.find(u=>u.id===id),run=async(fn,args,okMsg)=>{const{error}=await sb.rpc(fn,args);if(error)showErr('No se pudo completar la acción.');else if(okMsg){err=okMsg;banner()}viewAdmin()};
+  app.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const u=byId(b.dataset.ed);dlgForm.onsubmit=null;dlgForm.oninput=null;
+    dlgForm.innerHTML=`<h3 style="font-size:22px">Editar usuario</h3><p class="note" style="margin:0">${esc(u.email)}</p><label>Nombre<input id="enm" value="${esc(u.nombre)}" maxlength="60"></label><div class="row"><button value="no" formnovalidate>Cancelar</button><button class="pri" value="ok">Guardar</button></div>`;
+    dlgForm.onsubmit=e=>{e.preventDefault();const v=dlgForm.querySelector('#enm').value;dlg.close();if(e.submitter?.value==='ok')run('admin_editar_usuario',{p_id:u.id,p_nombre:v})};dlg.onclose=null;dlg.showModal()});
+  app.querySelectorAll('[data-bl]').forEach(b=>b.onclick=()=>{const u=byId(b.dataset.bl);confirmDlg(u.bloqueado?`¿Desbloquear a ${u.nombre||u.email}?`:`¿Bloquear a ${u.nombre||u.email}? No podrá entrar hasta que lo desbloquees.`,()=>run('admin_bloquear',{p_id:u.id,p_bloquear:!u.bloqueado}),u.bloqueado?'Sí, desbloquear':'Sí, bloquear')});
+  app.querySelectorAll('[data-ad]').forEach(b=>b.onclick=()=>{const u=byId(b.dataset.ad);confirmDlg(u.es_admin?`¿Quitar el rol de administrador a ${u.nombre||u.email}?`:`¿Dar rol de administrador a ${u.nombre||u.email}? Podrá ver y borrar usuarios.`,()=>run('admin_hacer_admin',{p_id:u.id,p_admin:!u.es_admin}),'Sí, confirmar')});
+  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const u=byId(b.dataset.del);confirmDlg(`¿Eliminar a ${u.nombre||u.email}? Se borran su cuenta, sus álbumes y sus fotos. No se puede deshacer.`,async()=>{
+    const{data:ids}=await sb.rpc('admin_secciones',{p_id:u.id});const paths=[];for(const sid of ids||[]){for(const pre of ['s/'+sid,u.id+'/'+sid]){const{data:fs}=await sb.storage.from('fotos').list(pre,{limit:1000});(fs||[]).forEach(x=>paths.push(pre+'/'+x.name))}}
+    for(let i=0;i<paths.length;i+=100)await sb.storage.from('fotos').remove(paths.slice(i,i+100));
+    run('admin_borrar_usuario',{p_id:u.id},'Usuario eliminado.')},'Sí, eliminar')});
 }
 
 let editing={};
@@ -316,7 +389,7 @@ function viewSec(c){
     <div class="list">${hos.length?[...hos].sort((x,y)=>(x.desde||'').localeCompare(y.desde||'')).map(x=>{const n=x.desde&&x.hasta?Math.round((new Date(x.hasta)-new Date(x.desde))/864e5):0;return`<div class="item"><div class="top"><div><b>${esc(x.nombre)}</b> <span class="stars" aria-label="${Number(x.cal)||0} de 5">${'★'.repeat(Number(x.cal)||0)}</span><div class="note">${esc(x.tipo)}${x.ciudad?' · '+esc(x.ciudad):''}${x.desde?' · '+fmtD(x.desde):''}${x.hasta?' al '+fmtD(x.hasta):''}${n>0?` · ${n} ${n===1?'noche':'noches'}`:''}</div></div><div class="acts"><button class="mini" data-eh="${esc(x.id)}" type="button">Editar</button><button class="mini" data-dh="${esc(x.id)}" type="button">Borrar</button></div></div>${x.nota?`<p class="hand" style="margin:8px 0 0">${esc(x.nota)}</p>`:''}</div>`}).join(''):'<div class="empty">Agrega dónde te quedaste.</div>'}</div>
    </div></div></section>`;
   const fd=f=>Object.fromEntries(new FormData(f));
-  document.getElementById('editC').onclick=()=>editCityDialog(c);
+  const eC=document.getElementById('editC');if(eC)eC.onclick=()=>editCityDialog(c);
   fillInfo(c,a);
   document.getElementById('fL').onsubmit=e=>{e.preventDefault();const d=clone(c),v=fd(e.target);d.lugares=d.lugares||[];if(L)Object.assign(d.lugares.find(x=>x.id===L.id),v);else d.lugares.push({id:uid(),...v});editing[c.id]={};saveSec(d)};
   document.getElementById('fH').onsubmit=e=>{e.preventDefault();const d=clone(c),v=fd(e.target);v.cal=Number(v.cal);d.hospedajes=d.hospedajes||[];if(H)Object.assign(d.hospedajes.find(x=>x.id===H.id),v);else d.hospedajes.push({id:uid(),...v});editing[c.id]={};saveSec(d)};
@@ -329,6 +402,7 @@ function viewSec(c){
   app.querySelectorAll('[data-view]').forEach(im=>im.onclick=()=>{const f=fotos[im.dataset.view];viewer.querySelector('img').src=urls[f.path]||'';viewer.querySelector('p').textContent=f.cap||'';viewer.showModal()});
   app.querySelectorAll('[data-delf]').forEach(b=>b.onclick=()=>confirmDlg('¿Quitar esta foto del álbum?',async()=>{const d=clone(c),[f]=d.fotos.splice(b.dataset.delf,1);await saveSec(d);sb.storage.from('fotos').remove([f.path])}));
   document.getElementById('up').onchange=e=>upload(c.id,[...e.target.files]);
+  applyPerms(a,c);
 }
 async function shrink(file){
   try{const bm=await createImageBitmap(file),k=Math.min(1,1800/Math.max(bm.width,bm.height));if(k===1&&file.size<1.5e6)return file;const cv=document.createElement('canvas');cv.width=Math.round(bm.width*k);cv.height=Math.round(bm.height*k);cv.getContext('2d').drawImage(bm,0,0,cv.width,cv.height);return await new Promise(r=>cv.toBlob(b=>r(b||file),'image/jpeg',.85))}catch(e){return file}
@@ -337,7 +411,7 @@ async function upload(id,files){
   for(const [i,f] of files.entries()){
     const msg=document.getElementById('upMsg');if(msg)msg.textContent=`Subiendo foto ${i+1} de ${files.length}…`;
     const b=await shrink(f),ext=b.type==='image/png'?'png':b.type==='image/webp'?'webp':b.type==='image/gif'?'gif':'jpg';
-    const path=`${user.id}/${id}/${crypto.randomUUID()}.${ext}`;
+    const path=`s/${id}/${crypto.randomUUID()}.${ext}`;
     const{error}=await sb.storage.from('fotos').upload(path,b,{contentType:b.type||'image/jpeg'});
     if(error){showErr('Una foto no se pudo subir. Usa JPG, PNG o WebP de menos de 10 MB.');continue}
     const d=clone(getS(id));d.fotos=[...(d.fotos||[]),{path,cap:''}];await saveSec(d);
@@ -362,7 +436,8 @@ function viewGastos(c){
    <h2 style="margin-top:32px">Detalle</h2>
    ${g.length?`<table class="stack"><thead><tr><th>Fecha</th><th>Concepto</th><th>Categoría</th><th class="num">Monto</th><th></th></tr></thead><tbody>${g.map(x=>`<tr><td>${fmtD(x.fecha)}</td><td>${esc(x.concepto)}</td><td>${esc(x.cat)}</td><td class="num">${money(x.monto,x.moneda)}</td><td><button class="mini" data-dg="${esc(x.id)}" type="button">Borrar</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">Todavía no hay gastos.</div>'}
   </div></section>`;
-  document.getElementById('fG').onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.monto=Number(v.monto);if(!(v.monto>=0))return;if(!CUR.includes(v.moneda))v.moneda='COP';ls.set('viajes-moneda',v.moneda);const d=clone(c);d.gastos=[...(d.gastos||[]),{id:uid(),...v}];saveSec(d)};
+  applyPerms(getA(c.album_id),c);
+  const fGe=document.getElementById('fG');if(fGe)fGe.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.monto=Number(v.monto);if(!(v.monto>=0))return;if(!CUR.includes(v.moneda))v.moneda='COP';ls.set('viajes-moneda',v.moneda);const d=clone(c);d.gastos=[...(d.gastos||[]),{id:uid(),...v}];saveSec(d)};
   const fT=document.getElementById('fT');if(fT)fT.onsubmit=e=>{e.preventDefault();const d=clone(c);d.tasas=d.tasas||{};for(const[k,v]of new FormData(fT))if(CUR.includes(k))d.tasas[k]=v===''?null:Number(v);saveSec(d)};
   app.querySelectorAll('[data-dg]').forEach(b=>b.onclick=()=>confirmDlg('¿Borrar este gasto?',()=>{const d=clone(c);d.gastos=d.gastos.filter(x=>x.id!==b.dataset.dg);saveSec(d)}));
 }
