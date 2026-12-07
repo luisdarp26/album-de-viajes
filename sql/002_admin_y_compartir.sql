@@ -191,3 +191,59 @@ revoke execute on function public.soy_admin(), public.invitar_miembro(uuid,text,
   public.admin_usuarios(), public.admin_secciones(uuid), public.admin_editar_usuario(uuid,text), public.admin_bloquear(uuid,boolean), public.admin_hacer_admin(uuid,boolean), public.admin_borrar_usuario(uuid) from public, anon;
 grant execute on function public.soy_admin(), public.invitar_miembro(uuid,text,boolean,boolean,boolean), public.miembros_de(uuid), public.mis_invitaciones(), public.responder_invitacion(uuid,boolean),
   public.admin_usuarios(), public.admin_secciones(uuid), public.admin_editar_usuario(uuid,text), public.admin_bloquear(uuid,boolean), public.admin_hacer_admin(uuid,boolean), public.admin_borrar_usuario(uuid) to authenticated;
+
+-- ===== gustos, itinerarios, viaje finalizado y lugares recomendados =====
+alter table public.profiles add column if not exists prefs jsonb not null default '{}';
+grant update (prefs, nombre) on public.profiles to authenticated;
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_update_own" on public.profiles for update to authenticated using (id = (select auth.uid())) with check (id = (select auth.uid()));
+
+alter table public.sections add column if not exists itinerario jsonb;
+alter table public.albums add column if not exists finalizado boolean not null default false,
+  add column if not exists diapo_gastos boolean not null default false;
+
+create or replace function private.check_section_update() returns trigger language plpgsql security definer set search_path='' as $$
+declare uid uuid := (select auth.uid()); m public.album_members; d record; a boolean := false; r boolean := false; c boolean := false;
+begin
+  new.user_id := old.user_id; new.album_id := old.album_id; new.id := old.id;
+  if uid is null or uid = (select user_id from public.albums where id = old.album_id) then return new; end if;
+  select * into m from public.album_members where album_id = old.album_id and user_id = uid and estado = 'aceptada';
+  if not found then raise exception 'sin_permiso'; end if;
+  select * into d from private.jdiff(old.lugares, new.lugares, 'id'); a := a or d.added; r := r or d.removed; c := c or d.changed;
+  select * into d from private.jdiff(old.hospedajes, new.hospedajes, 'id'); a := a or d.added; r := r or d.removed; c := c or d.changed;
+  select * into d from private.jdiff(old.gastos, new.gastos, 'id'); a := a or d.added; r := r or d.removed; c := c or d.changed;
+  select * into d from private.jdiff(old.fotos, new.fotos, 'path'); a := a or d.added; r := r or d.removed; c := c or d.changed;
+  if (new.nombre, new.sub, new.foto, new.tasas, new.wiki, new.orden, new.itinerario)
+     is distinct from (old.nombre, old.sub, old.foto, old.tasas, old.wiki, old.orden, old.itinerario) then c := true; end if;
+  if a and not m.puede_cargar then raise exception 'sin_permiso_cargar'; end if;
+  if c and not m.puede_editar then raise exception 'sin_permiso_editar'; end if;
+  if r and not m.puede_borrar then raise exception 'sin_permiso_borrar'; end if;
+  return new;
+end $$;
+
+create table if not exists public.recomendados (
+  id uuid primary key default gen_random_uuid(),
+  pais text not null,
+  ciudad text not null,
+  nombre text not null check (char_length(nombre) between 1 and 120),
+  categoria text not null check (categoria in ('comida','cafe','museo','bar','discoteca','parque','atraccion','compras','hotel','hostal')),
+  momentos text[] not null default '{}',
+  descripcion text not null default '',
+  costo_min numeric, costo_max numeric, moneda text not null default 'COP',
+  direccion text not null default '',
+  lat double precision, lng double precision,
+  creado_por uuid references auth.users(id) on delete set null default auth.uid(),
+  created_at timestamptz not null default now()
+);
+create index if not exists recomendados_ciudad_idx on public.recomendados(pais, ciudad);
+alter table public.recomendados enable row level security;
+revoke all on public.recomendados from anon;
+grant select, insert, update, delete on public.recomendados to authenticated;
+drop policy if exists "reco_select" on public.recomendados;
+drop policy if exists "reco_admin_insert" on public.recomendados;
+drop policy if exists "reco_admin_update" on public.recomendados;
+drop policy if exists "reco_admin_delete" on public.recomendados;
+create policy "reco_select" on public.recomendados for select to authenticated using (true);
+create policy "reco_admin_insert" on public.recomendados for insert to authenticated with check ((select private.is_admin()));
+create policy "reco_admin_update" on public.recomendados for update to authenticated using ((select private.is_admin())) with check ((select private.is_admin()));
+create policy "reco_admin_delete" on public.recomendados for delete to authenticated using ((select private.is_admin()));
