@@ -533,7 +533,10 @@ async function overpass(lat,lon){
   const key='op1:'+lat.toFixed(3)+','+lon.toFixed(3),c=ls.get(key,null);if(c&&Date.now()-c.t<5*864e5)return c.v;
   const A=`(around:3500,${lat},${lon})`;
   const q=`[out:json][timeout:25];(nwr${A}[name][tourism~"^(museum|gallery|attraction|viewpoint|zoo|theme_park|hotel|hostel|guest_house)$"];nwr${A}[name][amenity~"^(restaurant|cafe|bar|pub|nightclub|marketplace|ice_cream)$"];nwr${A}[name][leisure~"^(park|garden)$"];nwr${A}[name][historic~"^(monument|castle|church|cathedral|archaeological_site|memorial|ruins|city_gate|fort|palace)$"];nwr${A}[name][shop=mall];);out center tags 1200;`;
-  try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(!r.ok)return null;const j=await r.json();
+  const OPS=['https://overpass-api.de/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass.private.coffee/api/interpreter'];let j=null;
+  for(const u of OPS){try{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),30000);const r=await fetch(u,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ac.signal});const tx=await r.text();clearTimeout(tm);if(r.ok&&tx[0]==='{'){j=JSON.parse(tx);break}}catch(e){}}
+  if(!j)return null;
+  try{
     const v=j.elements.map(e=>{const t=e.tags||{},cat=osmCat(t),la=e.lat??e.center?.lat,lo=e.lon??e.center?.lon;if(!cat||la==null)return null;
       let s=0;if(t.wikidata||t.wikipedia)s+=40;if(t.heritage)s+=15;if(t.website||t['contact:website'])s+=8;if(t['name:en'])s+=6;if(t.opening_hours)s+=5;if(t.cuisine)s+=3;if(e.type!=='node')s+=4;
       return{n:t.name,cat,sub:t.historic?'historia':t.tourism==='viewpoint'?'mirador':t.amenity==='marketplace'?'mercado':'',dir:[t['addr:street'],t['addr:housenumber']].filter(Boolean).join(' '),lat:+la.toFixed(6),lng:+lo.toFixed(6),src:'osm',score:s,stars:+t.stars||0,cocina:t.cuisine||''}}).filter(Boolean);
