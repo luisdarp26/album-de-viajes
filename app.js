@@ -141,13 +141,33 @@ function render(){
 }
 function topbar(){
   const n=user.user_metadata?.nombre||user.email;
-  document.getElementById('top').innerHTML=`<nav class="topbar"><a href="#inicio">Mis viajes</a><div class="who"><button type="button" id="gustos">Mis gustos</button>${isAdmin?'<a href="#admin" style="font-size:14px;font-weight:600">Usuarios</a>':''}<span>${esc(n)}</span><button type="button" id="out">Cerrar sesión</button></div></nav>`;
-  document.getElementById('gustos').onclick=()=>prefsDialog();document.getElementById('out').onclick=async()=>{await sb.auth.signOut();location.hash='';};
+  document.getElementById('top').innerHTML=`<nav class="topbar"><a href="#inicio">Mis viajes</a><div class="who"><button type="button" id="gustos">Mis gustos</button>${isAdmin?'<a href="#admin" style="font-size:14px;font-weight:600">Usuarios</a>':''}<button type="button" id="cuenta" title="Mi cuenta">${esc(n)}</button><button type="button" id="out">Cerrar sesión</button></div></nav>`;
+  document.getElementById('gustos').onclick=()=>prefsDialog();document.getElementById('cuenta').onclick=()=>accountDialog();document.getElementById('out').onclick=async()=>{await sb.auth.signOut();location.hash='';};
+}
+function accountDialog(){
+  dlgForm.onsubmit=null;dlgForm.oninput=null;dlgForm.onchange=null;dlg.onclose=null;
+  const web=window.MOVIL?.web||'';
+  dlgForm.innerHTML=`<h3 style="font-size:22px">Mi cuenta</h3><p class="note" style="margin:0">${esc(user.user_metadata?.nombre||'')}<br>${esc(user.email)}</p>
+  <p class="note" style="margin:0"><a href="${web}privacidad.html" target="_blank" rel="noopener">Política de privacidad</a></p>
+  <div class="row" style="justify-content:space-between"><button type="button" id="delMe" class="mini">Borrar mi cuenta</button><button class="pri" value="no">Cerrar</button></div>`;
+  dlgForm.onsubmit=e=>{e.preventDefault();dlg.close()};
+  dlgForm.querySelector('#delMe').onclick=()=>{dlg.close();setTimeout(()=>confirmDlg('¿Borrar tu cuenta? Se eliminan para siempre tus álbumes, ciudades, fotos, gastos y gustos. No se puede deshacer.',deleteMyAccount,'Sí, borrar mi cuenta'),0)};
+  dlg.returnValue='';dlg.showModal();
+}
+async function deleteMyAccount(){
+  if(isAdmin)return showErr('Eres administrador: no puedes borrar tu cuenta desde aquí.');
+  const mine=albums.filter(a=>a.user_id===user.id).map(a=>a.id),list=secs.filter(s=>mine.includes(s.album_id));
+  const pr=await sb.rpc('borrar_mi_cuenta',{p_confirmar:false});
+  if(pr.error)return showErr(/es_admin/.test(pr.error.message||'')?'Eres administrador: no puedes borrar tu cuenta desde aquí.':'Por ahora no se pudo borrar la cuenta. Inténtalo más tarde.');
+  await removePhotos(list);
+  const{error}=await sb.rpc('borrar_mi_cuenta',{p_confirmar:true});
+  if(error)return showErr('No se pudo borrar la cuenta. Inténtalo de nuevo o escríbenos.');
+  await sb.auth.signOut({scope:'local'});location.hash='';viewAuth.tab='entrar';viewAuth.msg='<div class="ok">Tu cuenta y tus datos fueron borrados.</div>';render();
 }
 function viewAuth(){
   theme(null);document.getElementById('top').innerHTML='';
   const tab=viewAuth.tab||'entrar',msg=viewAuth.msg||'';
-  app.innerHTML=`<section class="auth"><div class="art"><p class="hand" style="color:#e0b24a;margin:0">Álbum de viaje</p><h1>Guarda cada viaje en su propio álbum</h1><p style="color:#e5d6c6;max-width:46ch;margin:0">Crea álbumes por continente o por país. Si eliges Colombia, cada departamento tiene su página con sus colores, fotos, lugares, hospedajes y gastos.</p><div class="spin">${motif({c1:'#fcd116',c2:'#003893',c3:'#ce1126',motivo:'montanas',nombre:'Colombia'})}</div></div>
+  app.innerHTML=`<section class="auth"><div class="art"><p class="hand" style="color:#e0b24a;margin:0">Álbum de viaje</p><h1>Guarda cada viaje en su propio álbum</h1><p style="color:#e5d6c6;max-width:46ch;margin:0">Elige los países que visitaste y, dentro de cada uno, sus ciudades: fotos, lugares, hospedajes, gastos e itinerarios en un solo lugar.</p><div class="spin">${motif({c1:'#fcd116',c2:'#003893',c3:'#ce1126',motivo:'montanas',nombre:'Colombia'})}</div></div>
   <div class="panel"><form id="fA" novalidate><div class="tabs"><button type="button" data-tab="entrar" aria-pressed="${tab==='entrar'}">Entrar</button><button type="button" data-tab="registro" aria-pressed="${tab==='registro'}">Crear cuenta</button></div>
   <h2 style="margin:0">${tab==='registro'?'Crea tu cuenta':tab==='olvido'?'Recupera tu contraseña':'Bienvenido de nuevo'}</h2>
   ${tab==='registro'?'<label>Tu nombre<input name="nombre" autocomplete="name" required></label>':''}
@@ -159,7 +179,7 @@ function viewAuth(){
   app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{viewAuth.tab=b.dataset.tab;viewAuth.msg='';render()});
   document.getElementById('fA').onsubmit=async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f)),btn=f.querySelector('[type=submit]');
     if(!f.checkValidity()){viewAuth.msg='<div class="bad">Revisa los datos: correo válido y contraseña de al menos 6 caracteres.</div>';return render()}
-    btn.disabled=true;btn.textContent='Un momento…';let r;const redirect=location.origin+location.pathname;
+    btn.disabled=true;btn.textContent='Un momento…';let r;const redirect=window.MOVIL?.web||location.origin+location.pathname;
     if(tab==='registro')r=await sb.auth.signUp({email:v.email,password:v.pass,options:{data:{nombre:v.nombre.slice(0,60)},emailRedirectTo:redirect}});
     else if(tab==='olvido')r=await sb.auth.resetPasswordForEmail(v.email,{redirectTo:redirect});
     else r=await sb.auth.signInWithPassword({email:v.email,password:v.pass});

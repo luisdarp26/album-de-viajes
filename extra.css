@@ -79,3 +79,6 @@
 @media print{.topbar,.photohero,.acts,[data-ie],#prI,.nota:placeholder-shown{display:none!important}.day{break-inside:avoid}}
 @media(prefers-reduced-motion:reduce){.sbg,.sdots i{transition:none}}
 .rc>.tag{justify-self:start}
+/* apps de Android e iOS: respeta la barra de estado y la barra de gestos */
+.nativo body{border-top:var(--safe-area-inset-top,env(safe-area-inset-top,0px)) solid var(--cover);padding-bottom:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
+.nativo dialog{max-height:calc(100dvh - var(--safe-area-inset-top,env(safe-area-inset-top,0px)) - var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)) - 24px)}

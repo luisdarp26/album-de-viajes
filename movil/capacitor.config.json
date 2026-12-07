@@ -1,0 +1,23 @@
+{
+  "appId": "io.github.luisdarp26.misviajes",
+  "appName": "Mis viajes",
+  "webDir": "www",
+  "backgroundColor": "#3b2418",
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "never"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    },
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#3b2418"
+    }
+  }
+}

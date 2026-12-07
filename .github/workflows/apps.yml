@@ -1,0 +1,151 @@
+# Compila las apps de Android e iOS a partir de la web.
+# - Cada cambio en main: comprueba que ambas compilan y deja un APK de prueba para Android.
+# - "Run workflow" a mano (pestaña Actions) o una etiqueta v1.2.3: compila las versiones
+#   para las tiendas. Android deja el .aab firmado; iOS lo sube a TestFlight.
+#   Ambas usan los secretos descritos en movil/README.md; sin ellos, ese paso se salta.
+name: Apps móviles
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['*.html', '*.js', '*.css', 'vendor/**', 'movil/**', '.github/workflows/apps.yml']
+  workflow_dispatch:
+    inputs:
+      tiendas:
+        description: 'Compilar versión para las tiendas (Android .aab firmado e iOS a TestFlight)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TIENDAS: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tiendas) }}
+  VERSION_CODE: ${{ github.run_number }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: movil
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: movil/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Preparar la web dentro de la app
+        run: |
+          npm ci
+          echo "VERSION_NAME=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          npm run web
+          npx cap sync android
+      - name: APK de prueba (para instalar en el teléfono)
+        working-directory: movil/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-prueba
+          path: movil/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+      - name: Clave de firma
+        if: env.TIENDAS == 'true' && env.ANDROID_KEYSTORE_BASE64 != ''
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+      - name: Paquete para Google Play (.aab firmado)
+        if: env.TIENDAS == 'true' && env.ANDROID_KEYSTORE_BASE64 != ''
+        working-directory: movil/android
+        run: ./gradlew --no-daemon bundleRelease
+      - uses: actions/upload-artifact@v4
+        if: env.TIENDAS == 'true' && env.ANDROID_KEYSTORE_BASE64 != ''
+        with:
+          name: android-aab-google-play
+          path: movil/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 90
+      - name: Subir a Google Play (prueba interna)
+        if: env.TIENDAS == 'true' && env.ANDROID_KEYSTORE_BASE64 != '' && env.PLAY_SERVICE_ACCOUNT_JSON != ''
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: io.github.luisdarp26.misviajes
+          releaseFiles: movil/android/app/build/outputs/bundle/release/app-release.aab
+          track: internal
+          status: draft
+
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: movil
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: movil/package-lock.json
+      - name: Preparar la web dentro de la app
+        run: |
+          xcodebuild -version
+          npm ci
+          echo "VERSION_NAME=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          npm run web
+          npx cap sync ios
+      - name: Comprobar que compila (simulador, sin firma)
+        if: env.TIENDAS != 'true' || env.ASC_KEY_ID == ''
+        working-directory: movil/ios/App
+        run: >
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build | tail -40; exit ${PIPESTATUS[0]}
+      - name: Clave de App Store Connect
+        if: env.TIENDAS == 'true' && env.ASC_KEY_ID != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+      - name: Compilar y subir a TestFlight
+        if: env.TIENDAS == 'true' && env.ASC_KEY_ID != ''
+        working-directory: movil/ios/App
+        run: |
+          set -o pipefail
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$VERSION_CODE" MARKETING_VERSION="$VERSION_NAME" \
+            "${AUTH[@]}" archive | tail -60
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" | tail -40
