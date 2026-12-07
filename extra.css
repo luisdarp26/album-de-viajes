@@ -78,3 +78,4 @@
 @media(max-width:600px){.slot{grid-template-columns:minmax(0,1fr)}}
 @media print{.topbar,.photohero,.acts,[data-ie],#prI,.nota:placeholder-shown{display:none!important}.day{break-inside:avoid}}
 @media(prefers-reduced-motion:reduce){.sbg,.sdots i{transition:none}}
+.rc>.tag{justify-self:start}

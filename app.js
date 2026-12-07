@@ -668,7 +668,7 @@ function viewShow(a){
     (c.fotos||[]).forEach(f=>S.push({t:'photo',path:f.path,cap:f.cap,city:c.nombre}));
     const L=[...(c.lugares||[])].sort((x,y)=>(x.fecha||'').localeCompare(y.fecha||''));for(let i=0;i<L.length;i+=6)S.push({t:'list',city:c.nombre,title:'Lugares que visité',items:L.slice(i,i+6).map(l=>({h:l.nombre,s:fmtD(l.fecha),p:l.nota})),bg:c.foto?.big});
     const H=c.hospedajes||[];if(H.length)S.push({t:'list',city:c.nombre,title:'Dónde me hospedé',items:H.map(h=>({h:h.nombre+' '+'★'.repeat(Number(h.cal)||0),s:[h.tipo,h.desde?fmtD(h.desde)+(h.hasta?' al '+fmtD(h.hasta):''):''].filter(Boolean).join(' · '),p:h.nota})),bg:c.foto?.big});
-    if(a.diapo_gastos){const G=c.gastos||[];if(G.length){const t=G.reduce((q,g)=>q+g.monto*rate(c,g.moneda),0);S.push({t:'list',city:c.nombre,title:'Gastos',items:[{h:'Total: '+money(t,'COP'),s:G.length+' gastos'},...CATS.map(k=>{const v=G.filter(g=>g.cat===k).reduce((q,g)=>q+g.monto*rate(c,g.moneda),0);return v?{h:k,s:money(v,'COP')}:null}).filter(Boolean)],bg:c.foto?.big});
+    if(a.diapo_gastos){const G=c.gastos||[];if(G.length){const t=G.reduce((q,g)=>q+g.monto*rate(c,g.moneda),0);S.push({t:'list',city:c.nombre,title:'Gastos',items:[{h:'Total: '+money(t,'COP'),s:G.length+(G.length===1?' gasto':' gastos')},...CATS.map(k=>{const v=G.filter(g=>g.cat===k).reduce((q,g)=>q+g.monto*rate(c,g.moneda),0);return v?{h:k,s:money(v,'COP')}:null}).filter(Boolean)],bg:c.foto?.big});
       G.filter(g=>g.foto).forEach(g=>S.push({t:'photo',path:g.foto,cap:`${g.concepto} · ${money(g.monto,g.moneda)}${g.fecha?' · '+fmtD(g.fecha):''}`,city:c.nombre+' · recibo'}))}}
   }
   S.push({t:'end',title:'Fin del viaje',sub:[`${ss.length} ${ss.length===1?'ciudad':'ciudades'}`,ss.reduce((p,c)=>p+(c.lugares||[]).length,0)+' lugares',tot&&a.diapo_gastos?money(tot,'COP')+' en gastos':''].filter(Boolean).join(' · ')});
@@ -682,7 +682,7 @@ function viewShow(a){
     const bgu=s.t==='photo'?(urls[s.path]||''):s.bg||countryBg;document.getElementById('sbg').style.backgroundImage=bgu?`url("${bgu.replace(/"/g,'%22')}")`:'none';
     st.innerHTML=s.t==='photo'?`<figure class="sph"><img src="${img(s.path)}" alt="${esc(s.cap||'Foto')}"><figcaption><span class="hand">${esc(s.cap||'')}</span><small>${esc(s.city)}</small></figcaption></figure>`
      :s.t==='list'?`<div class="slist"><p class="hand">${esc(s.city)}</p><h2>${esc(s.title)}</h2><ul>${s.items.map(x=>`<li><b>${esc(x.h)}</b>${x.s?`<span>${esc(x.s)}</span>`:''}${x.p?`<em>${esc(x.p)}</em>`:''}</li>`).join('')}</ul></div>`
-     :`<div class="stitle ${s.t}"><p class="hand">${s.t==='city'?esc(a.nombre):s.t==='end'?'Gracias por viajar':esc(a.continente||'')}</p><h1>${esc(s.title)}</h1><p>${esc(s.sub||'')}</p></div>`;
+     :`<div class="stitle st-${s.t}"><p class="hand">${s.t==='city'?esc(a.nombre):s.t==='end'?'Gracias por viajar':esc(a.continente||'')}</p><h1>${esc(s.title)}</h1><p>${esc(s.sub||'')}</p></div>`;
     document.getElementById('scount').textContent=`${i+1} / ${S.length}`;
     document.getElementById('sdots').innerHTML=`<i style="width:${((i+1)/S.length*100).toFixed(1)}%"></i>`};
   const go=d=>{i=(i+d+S.length)%S.length;draw()};
